@@ -5,7 +5,8 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 
 function blockAfter(source, marker) {
   const markerIndex = source.indexOf(marker);

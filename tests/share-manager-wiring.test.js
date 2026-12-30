@@ -54,6 +54,7 @@ function previewHarness() {
   };
   let previewUpdates = 0;
   const context = {
+    canManageMap: () => true,
     Set,
     Array,
     String,
@@ -168,6 +169,7 @@ test('new share opens with no routes and only the all-select action selects ever
     { type: 'geojson-route', id: 'same' }
   ];
   const context = {
+    canManageMap: () => true,
     Set, Array, String, Object, state,
     document: { getElementById: () => labelInput },
     getShareRouteTargetOptions: () => options,
@@ -228,6 +230,7 @@ function staleHarness(responses) {
   let callIndex = 0;
   const labelInput = { value: '', focus() {} };
   const context = {
+    canManageMap: () => true,
     Promise, Array, String, Object, state,
     document: { getElementById: () => labelInput },
     withEditToken: (payload) => payload,

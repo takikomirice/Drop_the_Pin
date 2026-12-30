@@ -1,10 +1,12 @@
+const { markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
-const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 
 function blockAfter(source, selector) {
   const start = source.indexOf(selector);
@@ -25,15 +27,14 @@ function elementWithId(id) {
   return match[0];
 }
 
-test('topbar uses the compact height token and keeps a visible search gap', () => {
-  assert.match(blockAfter(css, ':root'), /--app-header-height:\s*56px/);
-  assert.match(blockAfter(css, '#app-shell'), /inset:\s*var\(--app-header-height\) 0 0/);
-  assert.match(blockAfter(css, '#panel-toggle'), /top:\s*calc\(var\(--app-header-height\) \+ 18px\)/);
-  assert.match(blockAfter(css, '#map-search-bar'), /top:\s*calc\(var\(--app-header-height\) \+ 16px\)/);
-  assert.match(
-    css,
-    /body\.narrow-view #map-search-bar\s*\{[\s\S]*?top:\s*calc\(var\(--app-header-height\) \+ 12px\)/
-  );
+test('the floating header leaves a gap before search and shares its width with the list', () => {
+  const header = blockAfter(css, ':is(#topbar,#shared-topbar)');
+  assert.match(header, /inset:\s*24px auto auto 20px/);
+  assert.match(header, /height:\s*52px/);
+  assert.match(header, /width:\s*var\(--rail\)/);
+  assert.match(blockAfter(css, ':is(#map-search-bar,#shared-map-search-bar)'), /top:\s*80px/);
+  assert.match(blockAfter(css, ':is(#panel-toggle,#shared-panel-toggle)'), /top:\s*24px/);
+  assert.match(blockAfter(css, '@media (max-width:760px)'), /#map-search-bar,#shared-map-search-bar\) \{\s*top:calc\(14px \+ var\(--safe-area-top\)\)/);
 });
 
 test('persistent topbar actions are borderless and transparent until hover', () => {
@@ -89,7 +90,7 @@ test('theme, preview and panel rendering preserve inline SVG nodes and existing 
   assert.match(indexHtml, /toggle\.querySelector\('\.topbar-action-label'\)\.textContent\s*=/);
   assert.doesNotMatch(indexHtml, /button\.textContent\s*=\s*isPanelVisible/);
 
-  assert.match(indexHtml, /getElementById\('theme-toggle'\)\.addEventListener\('click'/);
+  assert.match(indexHtml, /querySelectorAll\('\.glass-theme'\)\.forEach\(button => button\.addEventListener\('click'/);
   assert.match(indexHtml, /getElementById\('more-menu-toggle'\)\.addEventListener\('click'/);
   assert.match(indexHtml, /getElementById\('edit-toggle'\)\.addEventListener\('click'/);
   assert.match(indexHtml, /getElementById\('panel-toggle'\)\.addEventListener\('click'/);

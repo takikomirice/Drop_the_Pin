@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const pageLanguage = require('./shared-i18n-harness');
 
 const root = path.resolve(__dirname, '..');
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -64,6 +65,7 @@ function createHarness(options = {}) {
   const notifications = [];
   let renders = 0;
   const context = {
+    DtpI18n: pageLanguage('edit', options.language || 'ja'),
     state,
     canEdit: () => options.canEdit !== false,
     canEditRouteControls: () => options.canEdit !== false,
@@ -103,21 +105,28 @@ test('GeoJSON and GPX unified cards expose icon-only edit and delete controls wh
   assert.match(source, /deleteTrackFromUi\(trackId\)/);
   assert.match(source, /createActionIconElement\(document, 'settings'\)/);
   assert.match(source, /createActionIconElement\(document, 'delete'\)/);
-  assert.doesNotMatch(source, /textContent = '削除'/);
+  assert.doesNotMatch(source, /(?:remove|edit)\.(?:textContent|innerText|innerHTML)\s*=/);
+  assert.doesNotMatch(source, /textContent\s*=\s*(?:'削除'|'Delete'|DtpI18n\.t\('edit\.delete'\))/);
   assert.match(source, /trackDeletePending/);
   assert.doesNotMatch(sharedHtml, /deleteTrackFromUi|deleteTrack\s*\(/);
 });
 
 test('cancellation makes no server call and confirmation contains the safe track name and scope', async () => {
-  const harness = createHarness({ confirm: false });
-
-  assert.equal(await harness.api.deleteTrackFromUi('track-a'), false);
-
-  assert.equal(harness.gasCalls.length, 0);
-  assert.equal(harness.state.tracks.length, 1);
-  assert.equal(harness.confirmations.length, 1);
-  assert.match(harness.confirmations[0].message, /<Track A>/);
-  assert.match(harness.confirmations[0].message, /保存済みのGeoJSON／GPXルートデータ/);
+  for (const [language, message, confirmLabel, cancelLabel] of [
+    ['ja', '『<Track A>』を削除しますか？\nこの操作では保存済みのGeoJSON／GPXルートデータが削除されます。', '削除する', 'キャンセル'],
+    ['en', 'Delete “<Track A>”?\nThis deletes the saved GeoJSON / GPX route data.', 'Delete', 'Cancel']
+  ]) {
+    const harness = createHarness({ confirm: false, language });
+    assert.equal(await harness.api.deleteTrackFromUi('track-a'), false);
+    assert.equal(harness.gasCalls.length, 0);
+    assert.equal(harness.state.tracks.length, 1);
+    assert.equal(harness.confirmations.length, 1);
+    const prompt = harness.confirmations[0];
+    assert.equal(prompt.message, message);
+    assert.equal(prompt.confirmLabel, confirmLabel);
+    assert.equal(prompt.cancelLabel, cancelLabel);
+    assert.equal(prompt.danger, true);
+  }
 });
 
 test('double activation confirms and sends deleteTrack only once with a fresh token', async () => {

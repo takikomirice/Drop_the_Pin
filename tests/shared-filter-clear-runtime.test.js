@@ -86,11 +86,13 @@ function createHarness(overrides = {}) {
     document: { getElementById(id) { return elements[id] || null; } },
     renderSharedTagChips() { calls.tags += 1; },
     renderSharedColorFilter() { calls.colors += 1; },
+    buildSharedRouteNumbers() { return new Map(); },
     renderSharedPins() { calls.pins += 1; },
     renderSharedMap() { calls.map += 1; }
   };
   vm.runInNewContext([
     functionSource(sharedHtml, 'renderSharedSearchUi'),
+    functionSource(sharedHtml, 'renderSharedListAndMap'),
     functionSource(sharedHtml, 'clearSharedFilters'),
     'this.renderSearch = renderSharedSearchUi;',
     'this.clearFilters = clearSharedFilters;'

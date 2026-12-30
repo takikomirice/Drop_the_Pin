@@ -1,10 +1,10 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function functionSource(name) {
   const start = indexHtml.indexOf(`function ${name}(`);
@@ -72,7 +72,7 @@ function createHarness() {
 
   [
     ['app-notification-overlay', 'div'], ['app-notification-title', 'div'],
-    ['app-notification-message', 'div'], ['app-notification-close', 'button'],
+    ['app-notification-compare', 'button'], ['app-notification-message', 'div'], ['app-notification-close', 'button'],
     ['app-confirmation-overlay', 'div'], ['app-confirmation-title', 'div'],
     ['app-confirmation-message', 'div'], ['app-confirmation-confirm', 'button'],
     ['app-confirmation-cancel', 'button']
@@ -84,7 +84,8 @@ function createHarness() {
     elements[id].classList.add('open');
     const initial = id === 'app-notification-overlay'
       ? elements['app-notification-close']
-      : elements['app-confirmation-confirm'];
+      : [elements['app-confirmation-confirm'], elements['app-confirmation-cancel']]
+        .find(button => button.getAttribute('data-overlay-initial-focus') !== null);
     initial.focus();
   }
 
@@ -98,6 +99,7 @@ function createHarness() {
 
   const context = {
     document: documentApi,
+    state: {},
     Promise,
     String,
     Array,
@@ -149,6 +151,28 @@ test('confirmation approval and cancellation settle once and reject a duplicate 
   const cancelled = harness.context.requestAppConfirmation({ message: '通常確認' });
   assert.equal(harness.context.dismissAppDialog('app-confirmation-overlay'), true);
   assert.equal(await cancelled, false);
+});
+
+test('queued pin discard rejects duplicate requests and never accepts Enter outside the discard button', async () => {
+  const { context, document, elements } = createHarness();
+  const notice = context.showAppNotification('Notice');
+  context.state.editDraft = { confirming: true };
+  const discard = context.requestAppConfirmation({ danger: true });
+  assert.equal(await context.requestAppConfirmation({ danger: true }), false);
+  context.settleAppDialog(true);
+  await notice;
+  await Promise.resolve();
+  assert.equal(document.activeElement, elements['app-confirmation-cancel']);
+  const event = { key: 'Enter', target: elements['app-confirmation-overlay'], preventDefault() {}, stopPropagation() {} };
+  assert.equal(context.handleAppDialogEnter(event), true);
+  assert.equal(context.handleAppDialogEnter(event), false);
+  assert.equal(await discard, false);
+  context.state.editDraft.confirming = false;
+  const other = context.requestAppConfirmation({ danger: true });
+  assert.equal(document.activeElement, elements['app-confirmation-cancel']);
+  event.target = elements['app-confirmation-confirm'];
+  assert.equal(context.handleAppDialogEnter(event), true);
+  assert.equal(await other, true);
 });
 
 test('nested confirmation uses the overlay stack and Escape-style dismissal restores its opener', async () => {

@@ -1,10 +1,10 @@
+const { labelsIn, vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function countId(id) {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -82,13 +82,13 @@ test('route dock actions are borderless and use stable inline SVG icons', () => 
 
   const render = functionSource('renderRouteDockState');
   assert.doesNotMatch(render, /toggle\.textContent/);
-  assert.match(render, /toggle\.setAttribute\('aria-label', expanded \? 'ルート領域を最小化' : 'ルート領域を展開'\)/);
-  assert.match(render, /toggle\.title = expanded \? 'ルート領域を最小化' : 'ルート領域を展開'/);
+  assert.match(labelsIn(render), /toggle\.setAttribute\('aria-label', expanded \? 'ルート領域を最小化' : 'ルート領域を展開'\)/);
+  assert.match(labelsIn(render), /toggle\.title = expanded \? 'ルート領域を最小化' : 'ルート領域を展開'/);
 });
 
 test('unified cards show the three approved type badges', () => {
   const badge = functionSource('createRouteTypeBadge');
-  assert.match(badge, /pin:\s*'ピンで作成'/);
+  assert.match(labelsIn(badge), /pin:\s*'ピンで作成'/);
   assert.match(badge, /gpx:\s*'GPX'/);
   assert.match(badge, /geojson:\s*'GeoJSON'/);
   assert.match(badge, /textContent/);
@@ -99,7 +99,7 @@ test('unified cards show the three approved type badges', () => {
 });
 
 test('pin-created and imported route cards expose their approved edit controls', () => {
-  const pinCard = functionSource('buildRouteItem');
+  const pinCard = labelsIn(functionSource('buildRouteItem'));
   assert.match(pinCard, /createRouteTypeBadge\('pin'\)/);
   assert.match(pinCard, /beginRouteMapAdd/);
   assert.match(pinCard, /buildRoutePinList/);
@@ -118,10 +118,10 @@ test('pin-created and imported route cards expose their approved edit controls',
 });
 
 test('pin route actions are five icon-only controls above the owned-pin heading', () => {
-  const pinCard = functionSource('buildRouteItem');
+  const pinCard = labelsIn(functionSource('buildRouteItem'));
   const addIndex = pinCard.indexOf("title = '追加'");
   const chronologicalIndex = pinCard.indexOf("title = '時系列'");
-  const undoIndex = pinCard.indexOf("title = 'Undo'");
+  const undoIndex = pinCard.indexOf("title = '元に戻す'");
   const settingsIndex = pinCard.indexOf("title = '編集'");
   const deleteIndex = pinCard.indexOf("title = '削除'");
   const headingIndex = pinCard.indexOf("'所属ピン'");
@@ -134,7 +134,7 @@ test('pin route actions are five icon-only controls above the owned-pin heading'
   const contracts = [
     ['ピンを追加', 'beginRouteMapAdd', '追加'],
     ['所属ピンを時系列に戻す', 'resetRoutePinsToChronological', '時系列'],
-    ['直前の所属ピン変更を元に戻す', 'undoRoutePinChange', 'Undo'],
+    ['直前の所属ピン変更を元に戻す', 'undoRoutePinChange', '元に戻す'],
     ['ルートを編集', 'openRouteEditOverlay', '編集'],
     ['ルートを削除', 'deleteRouteGroupFromUi', '削除']
   ];

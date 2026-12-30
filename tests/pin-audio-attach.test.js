@@ -1,11 +1,11 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8');
 
 function countId(id) {
@@ -123,6 +123,7 @@ test('pin detail audio renderer gates add versus replace/delete by edit access a
   const opened = [];
   const removed = [];
   const context = {
+    state: {},
     document: { getElementById: (id) => elements[id] },
     canEdit: () => editable,
     openPinAudioSource: (...args) => opened.push(args),
@@ -272,73 +273,77 @@ test('existing-pin source operation retains the detail snapshot for both local a
   ]);
 });
 
+function removalContext() {
+  const pin = {id:'pin-1', title:'keep', hasAudio:true, updatedAt:'detail-v1'};
+  const snapshot = {pinId:pin.id, expectedUpdatedAt:pin.updatedAt};
+  const context = {
+    state: {shownPinId:pin.id, pinDetailSnapshot:snapshot},
+    document: {getElementById: () => ({})},
+    getPinById: () => pin, canEdit: () => true, openPinDetail: () => {},
+    renderPinDetailAttachments: () => {}, renderPinTimeRows: () => '',
+    requestAppConfirmation: async () => true,
+    withEditToken: payload => ({ ...payload, __editToken:'token' })
+  };
+  vm.runInNewContext(functionSource(indexHtml, 'removeAudioFromPinDetail'), context);
+  return {context,pin,snapshot};
+}
+
+test('an outdated detail cannot start audio removal, even before confirmation', async () => {
+  const {context,pin,snapshot} = removalContext();
+  let confirmations = 0;
+  context.requestAppConfirmation = async () => { confirmations++; return false; };
+  context.showAppNotification = () => {};
+  pin.updatedAt = 'new-version';
+  assert.equal(await context.removeAudioFromPinDetail(pin,snapshot),false);
+  assert.equal(confirmations,0);
+});
+
 test('audio removal uses the detail-open CAS snapshot and updates client state without reload', async () => {
   const calls = [];
   const updated = [];
   const hints = [];
   const invalidated = [];
-  const context = {
-    requestAppConfirmation: async () => true,
-    withEditToken: (payload) => ({ ...payload, __editToken: 'token' }),
+  const {context,pin,snapshot} = removalContext();
+  Object.assign(context, {
     withGAS: async (method, payload) => {
       calls.push([method, payload]);
       return {
         ok: true,
         pin: { id: 'pin-1', title: 'keep', hasAudio: false, updatedAt: 'detail-v2' },
         cleanupRequired: true,
-        warning: '後処理を再試行します。'
+        warning: 'private'
       };
     },
-    upsertImportedPin: (pin) => updated.push(pin),
+    upsertImportedPin: (pin) => { updated.push(pin); return pin; },
     showTransientHint: (message) => hints.push(message),
     showAppNotification: () => assert.fail('success must not show an error'),
-    pinAudioPlayer: { invalidate: (pinId) => invalidated.push(pinId) },
-    openPinDetail: () => {},
-    getPinById: () => ({ id: 'pin-1', hasAudio: false })
-  };
-  vm.runInNewContext(
-    `${functionSource(indexHtml, 'removeAudioFromPinDetail')}; this.removeAudio = removeAudioFromPinDetail;`,
-    context
-  );
-
-  const result = await context.removeAudio(
-    { id: 'pin-1', title: 'keep', hasAudio: true, updatedAt: 'mutated-live' },
-    { pinId: 'pin-1', expectedUpdatedAt: 'detail-v1' }
-  );
+    pinAudioPlayer: { invalidate: (pinId) => invalidated.push(pinId) }
+  });
+  const result = await context.removeAudioFromPinDetail(pin,snapshot);
   assert.equal(result, true);
   assert.equal(calls[0][0], 'removePinAudio');
   assert.equal(calls[0][1].pinId, 'pin-1');
   assert.equal(calls[0][1].expectedUpdatedAt, 'detail-v1');
   assert.equal(updated[0].hasAudio, false);
   assert.deepEqual(invalidated, ['pin-1']);
-  assert.deepEqual(hints, ['後処理を再試行します。']);
+  assert.match(hints[0], /後処理/);
+  assert.doesNotMatch(hints[0], /private/);
 });
 
 test('audio removal conflict never overwrites the pin and explicitly asks for reload', async () => {
   const updated = [];
   const notices = [];
-  const context = {
-    requestAppConfirmation: async () => true,
-    withEditToken: (payload) => payload,
+  const {context,pin,snapshot} = removalContext();
+  Object.assign(context, {
     withGAS: async () => ({
       ok: false, errorCode: 'PIN_AUDIO_CONFLICT',
       error: 'ピンが別の操作で更新されました。画面を再読み込みしてから再試行してください。'
     }),
     upsertImportedPin: (pin) => updated.push(pin),
     showTransientHint: () => {},
-    showAppNotification: (notice) => notices.push(notice),
-    openPinDetail: () => {},
-    getPinById: () => ({ id: 'pin-1', hasAudio: true })
-  };
-  vm.runInNewContext(
-    `${functionSource(indexHtml, 'removeAudioFromPinDetail')}; this.removeAudio = removeAudioFromPinDetail;`,
-    context
-  );
-
-  const result = await context.removeAudio(
-    { id: 'pin-1', hasAudio: true },
-    { pinId: 'pin-1', expectedUpdatedAt: 'detail-v1' }
-  );
+    showAppNotification: (notice) => notices.push(notice)
+  });
+  const result = await context.removeAudioFromPinDetail(pin,snapshot);
   assert.equal(result, false);
   assert.deepEqual(updated, []);
   assert.match(`${notices[0].title}\n${notices[0].message}`, /再読み込み/);

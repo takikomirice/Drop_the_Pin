@@ -17,6 +17,7 @@ function loadCore(extra = {}) {
   assert.notEqual(start, -1, 'Expected ImportJobCore');
   assert.notEqual(end, -1, 'Expected interchange cores before ImportQueueRunner');
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     PIN_COLORS: [{ hex: '#e53935' }, { hex: '#2196f3' }],
     PIN_ICONS: [{ id: 'default' }, { id: 'photo' }],
     PIN_STATUSES: ['未対応', '対応中', '完了', '保留'],
@@ -242,7 +243,7 @@ test('Feature structure failures are isolated, ordered, safe, and non-retryable'
 });
 
 test('properties map title/name and sourceId/Feature id by precedence without reusing identity', () => {
-  const { geo } = loadCore();
+  const { geo, jobs } = loadCore();
   const job = geo.buildImportJob(collection([
     feature({ title: '正式', name: '別名', sourceId: 'property-source' }, null, { id: 'feature-source' }),
     feature({ name: 'fallback' }, null, { id: 'feature-id' }),
@@ -251,7 +252,7 @@ test('properties map title/name and sourceId/Feature id by precedence without re
   ]), { generateId: sequentialIds(), jobId: 'explicit-job' });
   assert.equal(job.id, 'explicit-job');
   assert.deepEqual(plain(job.items.map((item) => item.title)), ['正式', 'fallback', 'same', 'same']);
-  assert.deepEqual(plain(job.items.map((item) => item.sourceRef)), [
+  assert.deepEqual(plain(job.items.map((item) => jobs.sourceLabel(item))), [
     'GeoJSON 1件目 / property-source', 'GeoJSON 2件目 / feature-id',
     'GeoJSON 3件目 / duplicate', 'GeoJSON 4件目 / duplicate'
   ]);
@@ -284,11 +285,11 @@ test('properties validate required lengths, catalogs, status, and eventAt with d
     'GEOJSON_FEATURE_EVENT_AT_INVALID'
   ]);
   assert.deepEqual(plain(job.items[7]), {
-    id: 'generated-8', sourceType: 'geojson', sourceRef: 'GeoJSON 8件目',
+    id: 'generated-8', sourceType: 'geojson', sourceRef: '',
     title: 'defaults', description: '', lat: null, lng: null, capturedAt: '', tags: [], links: [],
     color: '#e53935', icon: 'default', status: '', metadataStatus: 'not-applicable',
     conversionStatus: 'not-applicable', uploadStatus: 'queued', error: null, errorCode: null,
-    retryable: null, attempts: 0, runtime: { originalFile: null, uploadFile: null, previewUrl: '' }
+    retryable: null, attempts: 0, runtime: { sourceNumber: 8, originalFile: null, uploadFile: null, previewUrl: '' }
   });
   assert.equal(job.items[8].capturedAt, '2000-02-29T23:59:59');
 });
@@ -347,7 +348,7 @@ test('explicit null tags, links, and eventAt are invalid while omitted fields ke
 });
 
 test('unknown and prototype-related fields are ignored and never copied into ImportItems', () => {
-  const { geo } = loadCore();
+  const { geo, jobs } = loadCore();
   const input = '{"type":"FeatureCollection","unknown":{"secret":true},"features":['
     + '{"type":"Feature","id":"trace","geometry":null,"properties":'
     + '{"title":"safe","unknown":"secret","__proto__":{"title":"polluted"},'
@@ -355,7 +356,7 @@ test('unknown and prototype-related fields are ignored and never copied into Imp
     + ']}';
   const item = geo.buildImportJob(input, { generateId: sequentialIds() }).items[0];
   assert.equal(item.title, 'safe');
-  assert.equal(item.sourceRef, 'GeoJSON 1件目 / trace');
+  assert.equal(jobs.sourceLabel(item), 'GeoJSON 1件目 / trace');
   assert.equal(Object.prototype.hasOwnProperty.call(item, 'unknown'), false);
   assert.equal(Object.prototype.hasOwnProperty.call(item, '__proto__'), false);
   assert.equal({}.title, undefined);
@@ -432,7 +433,7 @@ test('serialized placed and unplaced pins round trip all exchange fields without
     eventAt: item.capturedAt, links: item.links
   }))), pins.map((pin) => ({
     title: pin.title, description: pin.description, lat: pin.lat, lng: pin.lng,
-    color: pin.color, icon: pin.icon, status: pin.status, tags: pin.tags,
+    color: pin.color, icon: pin.icon, status: pin.status === '完了' ? 'done' : pin.status, tags: pin.tags,
     eventAt: pin.eventAt, links: pin.links
   })));
   assert.deepEqual(plain(job.items.map((item) => item.id)), ['generated-1', 'generated-2']);

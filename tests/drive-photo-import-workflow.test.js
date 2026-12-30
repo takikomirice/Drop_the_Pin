@@ -21,7 +21,7 @@ function sourceFunction(source, name) {
   assert.fail(`Could not parse ${name}`);
 }
 
-function createStartHarness(driveSourceState = {}) {
+function createStartHarness(driveSourceState = {}, language = 'ja') {
   const helper = sourceFunction(indexHtml, 'startPhotoImportFromFiles');
   const calls = [];
   const elements = new Proxy({}, {
@@ -33,7 +33,9 @@ function createStartHarness(driveSourceState = {}) {
     }
   });
   const context = {
+    DtpI18n: require('./import-i18n-harness')(language),
     ImportJobCore: { MAX_ITEMS: 20 },
+    state: {}, canManageMap: () => true, canChangeSettings: () => true,
     driveSourceState,
     document: { getElementById(id) { return elements[id]; } },
     resetMultiPhotoPreparationView(count) { calls.push(['reset', count]); },
@@ -127,19 +129,21 @@ test('Drive handoff prefers an explicit destination over the validated root id',
 });
 
 test('Drive handoff safely aborts before Workflow when explicit and root destinations are missing', async () => {
-  const harness = createStartHarness({ rootFolderId: '', sourceFolderId: 'child_AAAAAAAAAA' });
-
-  await assert.rejects(
-    harness.start([{ name: 'one.jpg' }], {
-      targetFolderId: '', tags: [], color: '#e53935', icon: 'photo', status: ''
-    }, {
-      sourceDriveFileIds: ['photo_AAAAAAAAAAA']
-    }),
-    (error) => error.code === 'DRIVE_IMPORT_TARGET_FOLDER_REQUIRED'
-      && error.message === 'Driveの保存先フォルダを確認できませんでした。もう一度開いてください。'
-  );
-
-  assert.equal(harness.calls.some(([name]) => name === 'start'), false);
+  for (const [language, message] of [
+    ['ja', 'Driveの保存先フォルダを確認できませんでした。もう一度開いてください。'],
+    ['en', 'Could not verify the Drive folder. Open it again.']
+  ]) {
+    const harness = createStartHarness({ rootFolderId: '', sourceFolderId: 'child_AAAAAAAAAA' }, language);
+    await assert.rejects(
+      harness.start([{ name: 'one.jpg' }], {
+        targetFolderId: '', tags: [], color: '#e53935', icon: 'photo', status: ''
+      }, {
+        sourceDriveFileIds: ['photo_AAAAAAAAAAA']
+      }),
+      (error) => error.code === 'DRIVE_IMPORT_TARGET_FOLDER_REQUIRED' && error.message === message
+    );
+    assert.equal(harness.calls.some(([name]) => name === 'start'), false);
+  }
 });
 
 test('local handoff keeps its explicit destination snapshot and ignores the Drive root', async () => {
@@ -166,7 +170,7 @@ test('photo import defaults and start preparation do not read or reset the singl
   };
   vm.runInNewContext(`${defaultsSource}\nthis.snapshot = snapshotPhotoImportDefaults;`, defaultsContext);
   assert.deepEqual(JSON.parse(JSON.stringify(defaultsContext.snapshot())), {
-    tags: [], color: '#e53935', icon: 'photo', status: '未対応',
+    tags: [], color: '#e53935', icon: 'photo', status: 'pending',
     targetFolderId: 'root_AAAAAAAAAAA'
   });
 
@@ -179,7 +183,7 @@ test('photo import defaults and start preparation do not read or reset the singl
   const prepareContext = {
     state: { addMenuPreparing: false },
     canStartAddAction: () => true,
-    canEdit: () => true,
+    canManageMap: () => true, canEdit: () => true,
     isProductionImportBusy: () => false,
     canStartMultiPhotoImport: () => true,
     refreshAddMenuState() {},

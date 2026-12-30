@@ -143,10 +143,12 @@ function loadIntegration(overrides = {}) {
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935', label: '赤' }],
     PIN_ICONS: [{ id: 'default', label: '標準' }, { id: 'photo', label: '写真' }],
-    PIN_STATUSES: ['未対応', '対応中', '完了', '保留'],
+    PIN_STATUSES: ['pending', 'in_progress', 'done', 'on_hold'],
     crypto: { randomUUID: () => `uuid-${++nextId}` },
     ...overrides
   };
+  const messages = Object.fromEntries(require('../src/i18n/common.ja.json'));
+  context.DtpI18n = { t: id => messages[id] };
   vm.createContext(context);
   vm.runInContext(
     `${indexHtml.slice(start, end)}\n`

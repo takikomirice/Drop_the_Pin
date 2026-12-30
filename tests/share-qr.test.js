@@ -1,3 +1,4 @@
+const { DtpI18n, vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -5,8 +6,8 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const codeJs = fs.readFileSync(path.join(root, 'Code.js'), 'utf8');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
+const readme = fs.readFileSync(path.join(root, 'docs/guide.ja.md'), 'utf8');
 
 function assertIncludes(source, needle, message) {
   assert.ok(source.includes(needle), message || `Expected source to include ${needle}`);
@@ -25,7 +26,8 @@ test('share link list exposes QR action and modal UI', () => {
 test('QR modal warns that only read-only shared view URLs are encoded', () => {
   assertIncludes(indexHtml, 'このQRは閲覧専用の共有ビューURLです。編集URLや editKey は含みません。');
   assertIncludes(indexHtml, '共有前に、写真・説明・地点に個人情報や詳細すぎる位置情報が含まれていないか確認してください。');
-  assertIncludes(indexHtml, 'QRコードを生成できませんでした。URLをコピーして共有してください。');
+  assertIncludes(indexHtml, 'edit.qrFallback');
+  assertIncludes(DtpI18n.t('edit.qrFallback'), 'QRコードを生成できませんでした。URLをコピーして共有してください。');
 });
 
 test('QR generation is browser-local and does not use external QR APIs', () => {
@@ -37,13 +39,26 @@ test('QR generation is browser-local and does not use external QR APIs', () => {
   });
 });
 
-test('QR target URL excludes edit credentials and requires shared view URL', () => {
-  assertIncludes(indexHtml, 'function getSafeSharedQrUrl');
-  assertIncludes(indexHtml, "params.get('view') !== 'shared'");
-  assertIncludes(indexHtml, "params.has('editKey')");
-  assertIncludes(indexHtml, "params.has('mode')");
-  assertIncludes(indexHtml, "params.has('__editToken')");
-  assertIncludes(indexHtml, "params.has('EDIT_KEY')");
+test('only issued shared URLs with a matching token can be copied or encoded', () => {
+  const check = vm.runInNewContext(indexHtml.slice(indexHtml.indexOf('function getSafeSharedQrUrl'),
+    indexHtml.indexOf('function closeShareQr')) + '\ngetSafeSharedQrUrl',
+    { URL, window: { location: { href: 'https://example.invalid/' } } });
+  const base = 'https://script.google.com/macros/s/example/exec';
+  const query = '?view=shared&token=sample-old';
+  const issued = base + query;
+  assert.equal(check(issued, 'sample-old'), issued);
+  const school = base.replace('/macros/', '/a/macros/school.example/') + query;
+  assert.equal(check(school, 'sample-old'), school);
+  assert.equal(check(issued, 'different'), '');
+  for (const invalid of [
+    '', query, base, base + '?view=shared&token=', base + '?view=shared&token=%20',
+    issued.replace('https:', 'http:'), issued.replace('google.com', 'google.com.invalid'),
+    issued.replace('script.', 'user@script.'), issued.replace('/exec', '/wrong'),
+    'javascript:void(0)' + query, issued + '#fragment', issued + '&token=another',
+    issued + '&view=shared', issued + '&unknown=x', issued + '%26mode%3Dedit',
+    issued + '&mode=edit', issued + '&editKey=fake', issued + '&__editToken=fake',
+    issued + '&EDIT_KEY=fake', issued + '&%65ditKey=fake', issued + '\n'
+  ]) assert.equal(check(invalid), '', invalid);
   assert.equal(indexHtml.includes('mode=edit'), false);
   assert.equal(indexHtml.includes('__editToken='), false);
 });

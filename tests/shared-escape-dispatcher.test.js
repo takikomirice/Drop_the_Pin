@@ -61,7 +61,7 @@ function createHarness() {
     'shared-detail-overlay': { classList: classList(), style: {}, innerHTML: '', closest() { return null; } },
     'shared-photo-viewer-overlay': { classList: classList(), style: {}, innerHTML: '', closest() { return null; } }
   };
-  const context = {
+  const context = { DtpI18n: require('./shared-i18n-harness')('shared'),
     sharedSurfaceOpenRecords: [],
     sharedBackgroundInteractionStateRecords: new Map(),
     SHARED_DISMISSIBLE_SURFACE_IDS: ['shared-help-overlay', 'shared-detail-overlay', 'shared-photo-viewer-overlay'],

@@ -52,6 +52,7 @@ function photoResponse() {
 test('processed index template uses real detail, hasAudio and source chooser wiring', async ({ page }) => {
   const expectCleanRuntime = observeRuntimeErrors(page);
   await page.goto('/production-edit');
+  await page.evaluate(() => DtpI18n.setLanguage('ja'));
   await expect.poll(() => page.evaluate(() => typeof window.__productionEdit)).toBe('object');
   expect(await page.evaluate(() => window.__productionInitializationSuppressed)).toBe(true);
   await expect(page.locator('#audio-editor-overlay')).toHaveCount(1);
@@ -92,6 +93,7 @@ test('processed index template uses real detail, hasAudio and source chooser wir
   expect(await page.evaluate(() => window.__gasMock.calls.length)).toBe(1);
 
   const noAudioPin = productionPin({
+    permissions: { canEdit: true, canDelete: true, canDuplicate: true },
     id: 'production-no-audio', title: '音声なしピン', hasAudio: false,
     updatedAt: '2026-07-22T11:00:00.000Z'
   });
@@ -111,6 +113,7 @@ test('processed index template uses real detail, hasAudio and source chooser wir
 test('processed edit template lazy-loads photo bytes and hides unavailable mobile actions', async ({ page }) => {
   const expectCleanRuntime = observeRuntimeErrors(page);
   await page.goto('/production-edit');
+  await page.evaluate(() => DtpI18n.setLanguage('ja'));
   await expect.poll(() => page.evaluate(() => typeof window.__productionEdit)).toBe('object');
 
   const pin = productionPin({
@@ -163,6 +166,7 @@ test('processed edit template lazy-loads photo bytes and hides unavailable mobil
 test('edit preview keeps native audio playback while mutation actions stay hidden', async ({ page }) => {
   const expectCleanRuntime = observeRuntimeErrors(page);
   await page.goto('/production-edit');
+  await page.evaluate(() => DtpI18n.setLanguage('ja'));
   await expect.poll(() => page.evaluate(() => typeof window.__productionEdit)).toBe('object');
   const pin = productionPin({ id: 'preview-audio-pin' });
   await enqueue(page, 'getPinAudioData', { audioSeed: 13 });
@@ -185,9 +189,10 @@ test('edit preview keeps native audio playback while mutation actions stay hidde
   await expectCleanRuntime();
 });
 
-test('real edit initialization warms vendor in background, tolerates failure and retries on editor open', async ({ page }) => {
+test('real edit startup skips conversion code, first editor open tolerates failure and reopening retries', async ({ page }) => {
   const expectCleanRuntime = observeRuntimeErrors(page);
   await page.goto('/production-edit?mock=editing');
+  await page.evaluate(() => DtpI18n.setLanguage('ja'));
   await expect.poll(() => page.evaluate(() => typeof window.__productionEdit)).toBe('object');
 
   await enqueue(page, 'getAppSettings', {
@@ -196,12 +201,20 @@ test('real edit initialization warms vendor in background, tolerates failure and
   await enqueue(page, 'getMapData', { response: [] });
   await enqueue(page, 'getRouteGroups', { response: [] });
   await enqueue(page, 'getTracks', { response: { ok: true, tracks: [], warnings: [] } });
-  await enqueue(page, 'getAudioVendorBundle', { failure: 'configured background failure' });
+  await enqueue(page, 'ensureMediaDriveStructure', { response: {ok:true} });
+  await enqueue(page, 'getAudioVendorBundle', { failure: 'configured first use failure' });
 
   await page.evaluate(() => window.__productionEdit.initializeApp());
-  await expect.poll(() => page.evaluate(() => window.__gasMock.calls.filter((call) => call.method === 'getAudioVendorBundle').length)).toBe(1);
+  expect(await page.evaluate(() => window.__gasMock.calls.map(call => call.method).sort())).toEqual(
+    ['ensureMediaDriveStructure', 'getAppSettings', 'getMapData', 'getRouteGroups', 'getTracks']);
   expect(await page.evaluate(() => window.__productionEdit.state.initializing)).toBe(false);
+  await page.evaluate(() => window.HemisphereAudioEditor.init());
+  await expect(page.locator('#audio-editor-overlay')).toHaveClass(/open/);
+  expect(await page.evaluate(() => window.__gasMock.calls.filter(call => call.method === 'getAudioVendorBundle')))
+    .toEqual([{method:'getAudioVendorBundle',payload:{__editToken:'edit-token-browser-test'}}]);
   expect(await page.evaluate(() => typeof window.Mediabunny)).toBe('undefined');
+  await page.locator('[data-hae-overlay-close]').click();
+  await expect(page.locator('#audio-editor-overlay')).not.toHaveClass(/open/);
 
   const mapStillWorks = await page.evaluate(() => {
     const map = window.__productionEdit.map;
@@ -223,9 +236,88 @@ test('real edit initialization warms vendor in background, tolerates failure and
   await expectCleanRuntime();
 });
 
+test('issued links show only valid typed route selections and never infer all from old IDs', async ({ page }) => {
+  const expectCleanRuntime = observeRuntimeErrors(page);
+  await page.goto('/production-edit');
+  await page.evaluate(() => DtpI18n.setLanguage('ja'));
+  const labels = await page.evaluate(() => {
+    const state = __productionEdit.state;
+    state.routeGroups = [{ id: 'same', name: '観察路', pinIds: [] }];
+    state.tracks = [
+      { trackId: 'same', sourceType: 'gpx', name: '登山道' },
+      { trackId: 'same', sourceType: 'geojson', name: '散策路' }
+    ];
+    const all = ['pin-route', 'gpx-route', 'geojson-route'].map(type => ({ type, id: 'same' }));
+    state.shareManager.links = [
+      { routeIds: [] }, { routeIds: ['same'] },
+      { routeTargetsState: 'invalid', routeIds: ['same'], routeTargets: all },
+      { routeTargetsState: 'valid', routeTargets: [] },
+      { routeTargetsState: 'valid', routeTargets: [all[0], { type: 'other', id: 'same' }] },
+      { routeTargetsState: 'valid', routeTargets: [null] },
+      { routeTargetsState: 'valid', routeTargets: [{ type: 'pin-route', id: ' ' }] },
+      { routeTargetsState: 'valid', routeTargets: all, enabled: false },
+      { routeTargetsState: 'valid', routeTargets: all, revokedAt: '2026-12-28' },
+      { routeTargetsState: 'valid', routeTargets: [], enabled: false },
+      { routeTargetsState: 'valid', routeTargets: [{ type: 'other', id: 'same' }], enabled: false },
+      { routeIds: ['same'], enabled: false },
+      { routeTargetsState: 'valid', routeTargets: all },
+      { routeTargetsState: 'valid', routeTargets: [all[1]], routeIds: ['same'] },
+      { routeTargetsState: 'valid', routeTargets: [{ type: 'geojson-route', id: 'gone' }] }
+    ].map((item, index) => ({ token: 'test-' + index, enabled: true, ...item }));
+    renderShareLinks();
+    return Array.from(document.querySelectorAll('.share-link-routes'), node => node.textContent);
+  });
+  expect(labels).toEqual([
+    ...Array(7).fill('表示するルート: なし'),
+    ...Array(2).fill('再び有効にすると表示されるルート: 観察路（ピンで作成）、登山道（GPX）、散策路（GeoJSON）'),
+    ...Array(3).fill('再び有効にすると表示されるルート: なし'),
+    '表示するルート: 観察路（ピンで作成）、登山道（GPX）、散策路（GeoJSON）',
+    '表示するルート: 登山道（GPX）',
+    '表示するルート: 削除済みルート（GeoJSON）'
+  ]);
+  await expectCleanRuntime();
+});
+
+test('issued links stay off while revoked and show the selected route before reactivation', async ({ page }) => {
+  const expectCleanRuntime = observeRuntimeErrors(page);
+  await page.goto('/production-edit');
+  await page.evaluate(() => DtpI18n.setLanguage('ja'));
+  const link = {
+    token: 'stopped', enabled: true, routeTargetsState: 'valid',
+    routeTargets: [{ type: 'pin-route', id: 'r' }]
+  };
+  await enqueue(page, 'listShareLinks', { response: { ok: true, items: [
+    { ...link, revokedAt: '2026-12-28' }, { ...link, token: 'disabled', enabled: false }
+  ] } });
+  await page.evaluate(() => {
+    __productionEdit.state.routeGroups = [{ id: 'r', name: '川と森', pinIds: [] }];
+    openShareDialog();
+  });
+  const items = page.locator('#share-links-list .share-link-item');
+  await expect(items).toHaveCount(2);
+  for (const item of await items.all()) {
+    await expect(item.locator('.share-link-meta')).toContainText('無効（共有停止中）');
+    await expect(item.locator('.share-link-routes')).toHaveText('再び有効にすると表示されるルート: 川と森（ピンで作成）');
+    const activate = item.getByRole('button', { name: '有効化', exact: true });
+    await expect(activate).toHaveAttribute('aria-pressed', 'false');
+    await expect(activate).not.toHaveClass(/\bon\b/);
+  }
+  expect(await page.evaluate(() => __gasMock.calls.map(call => call.method))).toEqual(['listShareLinks']);
+  await enqueue(page, 'setShareLinkEnabled', { response: { ok: true } });
+  await enqueue(page, 'listShareLinks', { response: { ok: true, items: [link] } });
+  await items.first().getByRole('button', { name: '有効化', exact: true }).click();
+  await expect(items).toHaveCount(1);
+  await expect(items.locator('.share-link-routes')).toHaveText('表示するルート: 川と森（ピンで作成）');
+  await expect(items.getByRole('button', { name: '無効化' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => __gasMock.calls.filter(call => call.method === 'setShareLinkEnabled')))
+    .toEqual([{ method: 'setShareLinkEnabled', payload: { __editToken: 'edit-token-browser-test', token: 'stopped', enabled: true } }]);
+  await expectCleanRuntime();
+});
+
 test('processed shared template consumes the projected DTO and never includes editor or vendor', async ({ page }) => {
   const expectCleanRuntime = observeRuntimeErrors(page);
   await page.goto('/production-shared');
+  await page.evaluate(() => DtpI18n.setLanguage('ja'));
   await expect.poll(() => page.evaluate(() => typeof window.__productionShared)).toBe('object');
   expect(await page.evaluate(() => window.__productionInitializationSuppressed)).toBe(true);
 

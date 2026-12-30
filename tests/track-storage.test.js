@@ -82,7 +82,7 @@ function loadApi(options = {}) {
     track_segments: [TRACK_SEGMENTS_HEADERS]
   }).forEach(([name, rows]) => { sheets[name] = makeSheet(name, rows, audit); });
   const spreadsheet = {
-    getSheetByName(name) { return sheets[name] || null; },
+    getSheetByName(name) { return sheets[name] || (name === 'config' ? require('./legacy-access-fixture').legacyConfig() : null); },
     insertSheet(name) { audit.insertCalls += 1; sheets[name] = makeSheet(name, [], audit); return sheets[name]; }
   };
   const context = {
@@ -144,6 +144,25 @@ test('track constants, fixed headers and setupSheet registration are present', (
   assert.ok(codeJs.includes('const TRACK_POINTS_JSON_MAX_LENGTH = 40000;'));
   assert.ok(codeJs.includes('ensureHeaderSheet_(ss, TRACKS_SHEET_NAME, TRACKS_HEADERS);'));
   assert.ok(codeJs.includes('ensureHeaderSheet_(ss, TRACK_SEGMENTS_SHEET_NAME, TRACK_SEGMENTS_HEADERS);'));
+});
+
+test('generated GAS omits unvalidated single-sheet track helpers', () => {
+  const gas = {};
+  vm.runInNewContext(codeJs, gas);
+  const retired = ['openTracksSheet_', 'openTrackSegmentsSheet_'];
+  assert.deepEqual(retired.filter(name => name in gas), []);
+});
+
+test('track reads and saves reject either corrupt header without touching data', () => {
+  for (const name of ['tracks', 'track_segments']) {
+    const { api, sheets, audit } = loadApi();
+    sheets[name].rows[0][0] = 'unexpected';
+    assert.equal(api.getTracks().errorCode, 'TRACK_STORAGE_CORRUPTED', name);
+    assert.equal(api.saveTrackBundle(withToken(bundle())).errorCode, 'TRACK_STORAGE_CORRUPTED', name);
+    assert.deepEqual(audit.writes, []);
+    assert.equal(audit.insertCalls, 0);
+    assert.equal(audit.lockHeld, false);
+  }
 });
 
 test('track setup helper fills missing headers idempotently without changing existing data or extension columns', () => {
@@ -251,7 +270,7 @@ test('save, replay, conflict, new revision, formula codec and read are isolated 
   assert.equal(audit.writes.length, writesBeforeReplay);
 
   const conflict = plain(api.saveTrackBundle(withToken(bundle({ name: 'Changed' }))));
-  assert.deepEqual(conflict, { ok: false, error: '同じリビジョンに異なる内容が送信されました。', errorCode: 'TRACK_REVISION_PAYLOAD_CONFLICT', retryable: false });
+  assert.deepEqual(conflict, { ok: false, error: 'Different data was submitted for the same revision.', errorCode: 'TRACK_REVISION_PAYLOAD_CONFLICT', retryable: false });
 
   const next = plain(api.saveTrackBundle(withToken(bundle({ revisionId: 'rev-b', name: 'Revision B' }))));
   assert.equal(next.ok, true);
@@ -263,6 +282,85 @@ test('save, replay, conflict, new revision, formula codec and read are isolated 
   assert.equal(Object.prototype.hasOwnProperty.call(read.tracks[0], 'payloadHash'), false);
   assert.deepEqual(sheets.routes.rows, routeRows);
   assert.equal(audit.driveCalls, 0);
+});
+
+test('twenty one-chunk saves append twenty rows without rewriting prior data or formulas', () => {
+  const { api, audit, sheets } = loadApi();
+  for (let i = 0; i < 20; i++) {
+    assert.equal(api.saveTrackBundle(withToken(bundle({ trackId: 'track-' + i, revisionId: 'rev-' + i }))).ok, true);
+    for (const sheet of Object.values(sheets)) {
+      sheet.formulas[i + 1].push('=ROW()');
+      sheet.rows[i + 1].push(i + 2);
+    }
+  }
+  for (const sheet of Object.values(sheets)) {
+    const writes = audit.writes.filter(w => w.sheet === sheet.name);
+    assert.equal(writes.reduce((n, w) => n + w.values.length, 0), 20);
+    assert.deepEqual(writes.map(w => w.row), Array.from({length: 20}, (_, i) => i + 2));
+    assert.ok(writes.every(w => w.lockHeld));
+    assert.ok(sheet.formulas.slice(1).every(row => row.at(-1) === '=ROW()'));
+  }
+  assert.equal(api.getTracks().tracks.length, 20);
+});
+
+test('getTracks classifies chunk IDs once across tracks with a common revision', () => {
+  const { api, sheets } = loadApi();
+  for (let i = 0; i < 20; i++) {
+    assert.equal(api.saveTrackBundle(withToken(bundle({ trackId: 'track-' + i }))).ok, true);
+  }
+  let lookups = 0;
+  const sheet = sheets.track_segments;
+  const range = sheet.getRange.bind(sheet);
+  sheet.getRange = (...args) => {
+    const result = range(...args);
+    if (args[0] === 1) return result;
+    const read = result.getValues;
+    result.getValues = () => read().map(row => {
+      const id = row[0];
+      Object.defineProperty(row, 0, { get() { lookups++; return id; } });
+      return row;
+    });
+    return result;
+  };
+  assert.equal(api.getTracks().tracks.length, 20);
+  assert.ok(lookups <= 40, 'track ID lookups: ' + lookups);
+});
+
+test('hidden tracks keep photo-time matches across an interrupted multi-chunk replacement and replay', () => {
+  const { loadCore, options, photo } = require('./photo-track-match-test-utils');
+  const core = loadCore();
+  const { api, sheets, audit, properties } = loadApi({ failFlushCall: 3 });
+  const old = withToken(bundle({ visible: false }));
+  const next = withToken(bundle({ visible: false, revisionId: 'rev-b', segments: [{ points: [
+    ...Array.from({ length: 500 }, () => point(34, 138)),
+    point(36, 140, null, '2026-07-11T01:02:03+09:00')
+  ] }] }));
+  function check(revision, lat) {
+    const read = plain(api.getTracks());
+    assert.deepEqual(read.warnings, []);
+    assert.equal(read.tracks.length, 1);
+    const track = read.tracks[0];
+    assert.equal(track.visible, false);
+    assert.equal(track.revisionId, revision);
+    const opts = options({ utcOffsetMinutes: 540 });
+    const match = core.matchPhoto(core.buildTrackTimeline(track, opts), photo('2026-07-11T01:02:03'), opts);
+    assert.equal(match.status, 'matched-exact');
+    assert.equal(match.lat, lat);
+    assert.equal(audit.lockHeld, false);
+  }
+  assert.equal(api.saveTrackBundle(old).ok, true);
+  assert.equal(api.saveTrackBundle(next).ok, false);
+  check('rev-a', 35);
+  assert.ok([...properties.keys()].some(key => key.startsWith('TRACK_STAGE_V1_')));
+  assert.equal(sheets.track_segments.getLastRow(), 4);
+  assert.equal(audit.writes.at(-1).row, 3);
+  // Only the first chunk survived the interrupted write.
+  sheets.track_segments.rows.pop();
+  assert.equal(api.saveTrackBundle(next).ok, true);
+  assert.equal(api.saveTrackBundle(next).deduplicated, true);
+  assert.equal(api.saveTrackBundle(old).errorCode, 'TRACK_REVISION_PAYLOAD_CONFLICT');
+  check('rev-b', 36);
+  assert.equal(sheets.track_segments.rows.filter(row => row[1] === 'rev-b').length, 2);
 });
 
 test('metadata write interruption keeps old active revision and retry converges', () => {
@@ -538,7 +636,7 @@ test('updateTrackDisplaySettings validates before writing and classifies missing
   const missingToken = loadApi();
   assert.throws(() => missingToken.api.updateTrackDisplaySettings({
     trackId: 'track-a', name: 'A', description: '', color: '#2196f3', visible: true, lineStyle: 'solid'
-  }), /編集権限/);
+  }), /EDIT_ACCESS_DENIED/);
   assert.equal(missingToken.audit.spreadsheetCalls, 0);
 
   const setup = loadApi();
@@ -573,7 +671,7 @@ test('updateTrackDisplaySettings validates before writing and classifies missing
 
 test('deleteTrack is token-first, idempotent and removes every revision without creating sheets', () => {
   const missing = loadApi({ rows: {} });
-  assert.throws(() => missing.api.saveTrackBundle(bundle()), /編集権限/);
+  assert.throws(() => missing.api.saveTrackBundle(bundle()), /EDIT_ACCESS_DENIED/);
   assert.equal(missing.audit.spreadsheetCalls, 0);
   assert.equal(missing.audit.lockCalls, 0);
   assert.equal(missing.audit.propertyCalls, 0);
@@ -612,13 +710,18 @@ test('deleteTrack removes only matching typed track targets from valid share JSO
     ]
   };
   const brokenJson = '{"v":1,"targets":[';
+  const unknownJson = JSON.stringify({ v: 1, targets: [
+    { type: 'gpx-route', id: 'track-a' }, { type: 'constructor', id: 'track-a' }
+  ] });
   const { api, sheets } = loadApi({ rows: {
     tracks: [TRACKS_HEADERS],
     track_segments: [TRACK_SEGMENTS_HEADERS],
     share_links: [
       shareHeaders,
       ['', 'Valid', 'valid', '', 'or', true, '', '', 'legacy-a|legacy-b', JSON.stringify(validTargets)],
-      ['', 'Broken', 'broken', '', 'or', true, '', '', 'legacy-b', brokenJson]
+      ['', 'Broken', 'broken', '', 'or', true, '', '', 'legacy-b', brokenJson],
+      ['', 'Unknown', 'unknown', '', 'or', true, '', '', '', unknownJson],
+      ['', 'Empty', 'empty', '', 'or', true, '', '', '', '']
     ]
   } });
   assert.equal(api.saveTrackBundle(withToken(bundle())).ok, true);
@@ -636,6 +739,8 @@ test('deleteTrack removes only matching typed track targets from valid share JSO
   assert.equal(sheets.share_links.rows[1][8], 'legacy-a|legacy-b');
   assert.equal(sheets.share_links.rows[2][9], brokenJson);
   assert.equal(sheets.share_links.rows[2][8], 'legacy-b');
+  assert.equal(sheets.share_links.rows[3][9], unknownJson);
+  assert.equal(sheets.share_links.rows[4][9], '');
 });
 
 test('deleteTrack distinguishes busy, metadata, segment, and share reference failures', () => {

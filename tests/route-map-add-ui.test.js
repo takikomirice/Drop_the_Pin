@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
+const { vm } = require('./index-language').indexLanguage('ja');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 
@@ -37,7 +37,7 @@ function createAtomicAddHarness(pins, existingPinIds = ['existing']) {
   const optimisticCalls = [];
   const hints = [];
   const context = {
-    canEdit: () => true,
+    canManageMap: () => true, canEdit: () => true,
     getRouteGroupById: (routeId) => routeId === 'route-a' ? group : null,
     getRouteId: (routeGroup) => routeGroup && (routeGroup.routeId || routeGroup.id),
     canQueueRoutePinChange: () => true,
@@ -79,7 +79,7 @@ function createRouteMapAddSessionHarness() {
     Set,
     Number,
     isPanelVisible: true,
-    canEdit: () => true,
+    canManageMap: () => true, canEdit: () => true,
     canEditRouteControls: () => true,
     getRouteGroupById: (routeId) => routeId === 'route-a' ? state.routeGroups[0] || null : null,
     getRouteGroupIndex: (routeId) => routeId === 'route-a' && state.routeGroups.length ? 0 : -1,
@@ -131,15 +131,12 @@ function createRouteMapAddSessionHarness() {
   return { context, state, pins, undoCalls, queueCalls, optimisticCalls, hints };
 }
 
-test('map-add keeps explicit paths while the bulk toolbar route entry is removed', () => {
+test('map-add and active bulk actions remain without the obsolete route chooser', () => {
   ['route-map-add-bar', 'route-map-add-message', 'route-map-add-cancel', 'route-map-add-done',
-    'bulk-route-add-overlay', 'bulk-route-add-select',
-    'bulk-route-add-cancel', 'bulk-route-add-apply']
+    'bulk-metadata-btn', 'bulk-delete-btn', 'bulk-unplace-btn', 'bulk-cancel-btn']
     .forEach((id) => assert.equal(countId(id), 1, `${id} must exist exactly once`));
-  assert.equal(countId('bulk-route-add-btn'), 0);
   assert.match(indexHtml, /id="route-map-add-bar"[^>]*role="status"/);
-  assert.match(indexHtml, /id="bulk-route-add-overlay"[^>]*role="dialog"/);
-  assert.doesNotMatch(indexHtml, /bulk-route-add-btn/);
+  assert.equal(/bulk-route-add|bulkRouteAdd/i.test(indexHtml), false);
 });
 
 test('route pin merge preserves order and prevents duplicates', () => {
@@ -167,7 +164,7 @@ test('map marker click is intercepted only while route-add mode is active', () =
   assert.match(handle, /isPlacedRoutePin\(pin\)/);
   assert.match(handle, /draftPinIds/);
   assert.doesNotMatch(handle, /addPinsToRouteAtomically|updateRoutePinsOptimistic|queueRoutePinsSave/);
-  assert.match(handle, /すでにルートに追加済み/);
+  assert.match(handle, /showTransientHint\(DtpI18n\.t\('edit\.alreadyOnRoute'\)\)/);
 });
 
 test('map-add begin snapshots original and draft memberships', () => {
@@ -202,6 +199,7 @@ test('multiple map clicks update only the draft display without Undo or save que
   assert.equal(harness.context.handleRouteMapAddPinClick('first'), true);
   assert.equal(harness.context.handleRouteMapAddPinClick('second'), true);
   assert.equal(harness.context.handleRouteMapAddPinClick('first'), false);
+  assert.equal(harness.hints.at(-1), 'このピンはすでにルートに追加済みです');
 
   assert.deepEqual(Array.from(harness.state.routeMapAdd.draftPinIds || []), ['original', 'first', 'second']);
   assert.deepEqual(plain(harness.state.routeGroups[0].pinIds), ['original', 'first', 'second']);
@@ -258,7 +256,7 @@ test('route add, map click, and D&D use one complete placed-pin predicate', () =
   };
   const context = {
     state: { shareMode: false, placement: null, duplicatePlacement: null },
-    canEdit: () => true,
+    canManageMap: () => true, canEdit: () => true,
     getRouteGroupById: () => ({ id: 'route-a', routeId: 'route-a', pinIds: [] }),
     getRouteId: (group) => group && group.routeId,
     getPinById: (id) => pins[id] || null,
@@ -437,66 +435,6 @@ test('placed atomic route addition keeps one update and duplicate behavior', () 
   assert.deepEqual(duplicateHarness.optimisticCalls, []);
 });
 
-test('bulk route addition keeps a mixed selection and reports the unplaced atomic rejection', () => {
-  const harness = createAtomicAddHarness({
-    placed: { id: 'placed', lat: 35, lng: 139 },
-    unplaced: { id: 'unplaced', lat: null, lng: null }
-  });
-  const selectedPinIds = new Set(['placed', 'unplaced']);
-  let closeCalls = 0;
-  let bulkBarCalls = 0;
-  let renderCalls = 0;
-  Object.assign(harness.context, {
-    state: { bulkRouteAdd: { pinIds: ['placed', 'unplaced'] }, selectedPinIds },
-    document: { getElementById: () => ({ value: 'route-a' }) },
-    closeBulkRouteAdd: () => { closeCalls += 1; },
-    updateBulkBar: () => { bulkBarCalls += 1; },
-    renderSidePanel: () => { renderCalls += 1; },
-    Set
-  });
-  const apply = vm.runInNewContext(`(${functionSource('applyBulkRouteAdd')})`, harness.context);
-
-  apply();
-
-  assert.deepEqual(harness.optimisticCalls, []);
-  assert.deepEqual(harness.hints, ['未配置ピンを含むため、ルートへ追加できません。']);
-  assert.equal(harness.context.state.selectedPinIds, selectedPinIds);
-  assert.equal(closeCalls, 0);
-  assert.equal(bulkBarCalls, 0);
-  assert.equal(renderCalls, 0);
-});
-
-test('bulk route addition snapshots every selected ID instead of silently filtering unknown pins', () => {
-  const count = { textContent: '' };
-  const select = { options: [{}] };
-  const state = {
-    selectedPinIds: new Set(['placed', 'missing']),
-    bulkRouteAdd: { pinIds: [] }
-  };
-  const context = {
-    state,
-    canEdit: () => true,
-    getPinById: (pinId) => pinId === 'placed' ? { id: 'placed', lat: 35, lng: 139 } : null,
-    renderBulkRouteAddTargets() {},
-    document: {
-      getElementById(id) {
-        if (id === 'bulk-route-add-select') return select;
-        if (id === 'bulk-route-add-count') return count;
-        return null;
-      }
-    },
-    showTransientHint() {},
-    setRouteDockExpanded() {},
-    openOverlay() {}
-  };
-  const open = vm.runInNewContext(`(${functionSource('openBulkRouteAdd')})`, context);
-
-  open();
-
-  assert.deepEqual(plain(state.bulkRouteAdd.pinIds), ['placed', 'missing']);
-  assert.equal(count.textContent, '2件を追加します');
-});
-
 test('pin detail route addition reports unplaced rejection and keeps successful behavior', () => {
   let harness = createAtomicAddHarness({ unplaced: { id: 'unplaced', lat: null, lng: null } });
   let addOne = vm.runInNewContext(`(${functionSource('addPinToRoute')})`, harness.context);
@@ -518,6 +456,7 @@ test('pin detail route addition reports unplaced rejection and keeps successful 
 test('failed atomic save restores the original route snapshot', async () => {
   const rollbackCalls = [];
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     state: { routeSaving: {}, routePendingSave: {} },
     normalizeRoutePinIds: (values) => values,
     withGAS: async () => { throw new Error('network'); },
@@ -543,6 +482,7 @@ test('server pin_unplaced race rejection rolls optimistic membership back withou
   const rollbackCalls = [];
   const gasCalls = [];
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     state: { routeSaving: {}, routePendingSave: {} },
     normalizeRoutePinIds: (values) => values,
     withGAS: async (method, payload) => {
@@ -574,18 +514,6 @@ test('server pin_unplaced race rejection rolls optimistic membership back withou
 
 test('route panel refreshes map-add status after optimistic save or rollback renders', () => {
   assert.match(functionSource('renderRoutePanel'), /renderRouteMapAddMode\(\)/);
-});
-
-test('bulk target chooser contains pin-created routes only and applies one atomic addition', () => {
-  const render = functionSource('renderBulkRouteAddTargets');
-  assert.match(render, /state\.routeGroups/);
-  assert.doesNotMatch(render, /state\.tracks/);
-  assert.match(render, /getRouteId/);
-
-  const apply = functionSource('applyBulkRouteAdd');
-  assert.match(apply, /addPinsToRouteAtomically/);
-  assert.equal((apply.match(/addPinsToRouteAtomically/g) || []).length, 1);
-  assert.match(apply, /state\.bulkRouteAdd\.pinIds/);
 });
 
 test('pin cards are drop targets while imported route cards stay non-targets', () => {

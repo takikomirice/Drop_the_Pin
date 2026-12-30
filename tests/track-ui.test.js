@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { indexLanguage } = require('./index-language');
 
 const root = path.resolve(__dirname, '..');
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -56,6 +57,7 @@ function loadTrackRendering() {
     latLngBounds(points) { return { points }; }
   };
   const context = {
+    mapExperience: { fitPadding: () => ({ paddingTopLeft: [421, 104] }) },
     state: { shareMode: false, tracks: [], trackLayers: {}, trackVisibilityOverrides: {} }, map, L,
     getShareRouteTargetTypeForKind(kind) {
       return kind === 'gpx' ? 'gpx-route' : (kind === 'geojson' ? 'geojson-route' : '');
@@ -127,6 +129,7 @@ test('track layer rerender removes stale layers and fit uses setView for one poi
   assert.deepEqual(JSON.parse(JSON.stringify(map.setViewCalls[0])), [[35, 139], 16]);
   assert.equal(map.fitBoundsCalls.length, 1);
   assert.equal(map.fitBoundsCalls[0][1].maxZoom, 16);
+  assert.deepEqual(map.fitBoundsCalls[0][1].paddingTopLeft, [421, 104]);
 });
 
 test('saved hidden state can be locally overridden and dashed or solid styles stay distinct', () => {
@@ -173,7 +176,16 @@ test('track list uses textContent and exposes visibility and fit while unified c
   const unified = sourceFunctionBody(indexHtml, 'buildUnifiedTrackRouteItem');
   assertIncludes(unified, 'canEditRouteControls()');
   assertIncludes(unified, 'deleteTrackFromUi');
-  assertIncludes(unified, '削除');
   assert.equal(sharedHtml.includes('deleteTrackFromUi'), false);
-  assertIncludes(sourceFunctionBody(indexHtml, 'renderTrackPanel'), 'トラックはまだありません。');
+  const panel = sourceFunctionBody(indexHtml, 'renderTrackPanel');
+  for (const [language, label, title, empty] of [
+    ['ja', 'ルートを削除', '削除', 'トラックはまだありません。'],
+    ['en', 'Delete route', 'Delete', 'No tracks yet.']
+  ]) {
+    const { labelsIn } = indexLanguage(language);
+    const card = labelsIn(unified);
+    assertIncludes(card, `remove.setAttribute('aria-label', '${label}')`);
+    assertIncludes(card, `remove.title = '${title}'`);
+    assertIncludes(labelsIn(panel), `empty.textContent = '${empty}'`);
+  }
 });

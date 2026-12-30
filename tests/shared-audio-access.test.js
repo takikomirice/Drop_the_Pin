@@ -75,6 +75,37 @@ function errorFingerprint(callback) {
   }
 }
 
+const blankTokens = ['', ' \t　', undefined, null, { token: ' ' }];
+
+test('blank tokens cannot open the shared view through a gap in the link sheet', t => {
+  const { api, sheets } = createProjectionHarness();
+  const links = sheets.get('share_links');
+  links.rows.splice(2, 0, Array(SHARE_HEADERS.length).fill(''));
+  const reads = t.mock.method(links, 'getDataRange');
+  for (const token of blankTokens) {
+    assert.deepEqual({ ...api.getSharedViewData(token) }, { ok: false, error: 'invalid_share_link' });
+  }
+  assert.equal(reads.mock.callCount(), 0);
+  assert.equal(api.getSharedViewData(' share-beta ').ok, true);
+  assert.equal(api.getSharedViewData('share-revoked').error, 'revoked_share_link');
+});
+
+test('blank tokens cannot fetch audio through an enabled row without a token', t => {
+  const { api, sheets } = createProjectionHarness();
+  const links = sheets.get('share_links');
+  links.rows.splice(2, 0, shareRow('', { label: 'Incomplete', tags: 'alpha' }));
+  const read = shareToken => api.getSharedPinAudioData({ shareToken, pinId: 'pin-route' });
+  const denied = errorFingerprint(() => read('missing'));
+  const reads = t.mock.method(links, 'getDataRange');
+  for (const token of blankTokens) {
+    assert.deepEqual(errorFingerprint(() => read(token)), denied);
+  }
+  assert.deepEqual(errorFingerprint(() => api.getSharedPinAudioData({ pinId: 'pin-route' })), denied);
+  assert.equal(reads.mock.callCount(), 0);
+  assert.equal(read(' share-alpha ').ok, true);
+  assert.deepEqual(errorFingerprint(() => read('share-revoked')), denied);
+});
+
 test('shared audio succeeds only for pins in the exact shared view projection', () => {
   const harness = createProjectionHarness();
   assert.equal(typeof harness.api.resolveSharedProjection_, 'function');
@@ -82,6 +113,7 @@ test('shared audio succeeds only for pins in the exact shared view projection', 
 
   const shared = harness.api.getSharedViewData('share-alpha');
   assert.equal(shared.ok, true);
+  assert.doesNotMatch(JSON.stringify(shared), /"permissions"|"creatorId"|"groupId"|"memberId"|"requestHash"/);
   assert.deepEqual(
     JSON.parse(JSON.stringify(shared.pins.map((pin) => pin.id))),
     ['pin-route', 'pin-orphan', 'pin-no-audio'],
@@ -104,6 +136,33 @@ test('shared audio succeeds only for pins in the exact shared view projection', 
   assert.equal(harness.api.getSharedPinAudioData({
     shareToken: 'share-beta', pinId: 'pin-beta'
   }).ok, true);
+});
+
+test('audio rechecks the live link and pin scope across legacy, empty and invalid route selections', () => {
+  const { api, sheets } = createProjectionHarness();
+  const token = 'share-alpha';
+  const link = sheets.get('share_links').rows[1];
+  const read = pinId => api.getSharedPinAudioData({ shareToken: token, pinId });
+  const denied = errorFingerprint(() => read('pin-beta'));
+  for (const [targets, routeCount, noRoutes] of [
+    [JSON.stringify({ v: 1, targets: [{ type: 'pin-route', id: 'route-a' }] }), 1, false],
+    ['', 0, true],
+    [JSON.stringify({ v: 1, targets: [] }), 0, true],
+    ['{broken', 0, true]
+  ]) {
+    link[9] = targets;
+    const view = api.getSharedViewData(token);
+    assert.equal(view.noRoutes, noRoutes);
+    assert.equal(view.routes.length, routeCount);
+    assert.equal(view.routeGroups.length, routeCount);
+    assert.equal(read('pin-route').ok, true);
+    assert.deepEqual(errorFingerprint(() => read('pin-beta')), denied);
+  }
+  link[3] = 'beta';
+  assert.deepEqual(errorFingerprint(() => read('pin-route')), denied);
+  assert.equal(read('pin-beta').ok, true);
+  link[6] = '2026-07-22T01:00:00.000Z';
+  assert.deepEqual(errorFingerprint(() => read('pin-beta')), denied);
 });
 
 test('all denied shared audio cases use one safe indistinguishable error contract', () => {

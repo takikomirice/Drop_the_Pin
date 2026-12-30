@@ -43,6 +43,85 @@ function audioCleanupRows(harness, operationMode, pinId) {
       && row[RECEIPT_HEADERS.indexOf('targetPinId')] === pinId);
 }
 
+for (const width of [16, 17, 21]) {
+  for (const spare of [0, 5]) {
+    for (const bulk of [false, true]) {
+      test(`first ${bulk ? 'bulk' : 'single'} delete checks history, ${width} headers + ${spare} spare columns`, () => {
+        for (const audioId of ['', 'managed_audio_123']) {
+          const fileId = 'managed_photo_123';
+          const sheets = sheetsWithPin(pinRow({ id: 'a', fileId, audioId }));
+          const owner = photoOwnershipReceipt('a', fileId, 'managed_photos_12345').slice(0, width);
+          if (width >= 17) owner[16] = 'original_photo_123';
+          sheets.import_receipts = [RECEIPT_HEADERS.slice(0, width), owner];
+          const h = makeHarness({ sheets });
+          const receipts = h.sheets.get('import_receipts');
+          let columns = width + spare;
+          receipts.getMaxColumns = () => columns;
+          receipts.insertColumnsAfter = (after, count) => {
+            assert.equal(h.audit.locks.held, true);
+            assert.equal(after, columns);
+            columns += count;
+          };
+          const getRange = receipts.getRange;
+          receipts.getRange = (row, col, rows, count = 1) => {
+            assert.ok(col + count - 1 <= columns);
+            return getRange(row, col, rows, count);
+          };
+          h.addFile(fileId, 'a.jpg', 'image/jpeg', [255, 216, 255], [h.photosFolder.id]);
+          h.addFile('original_photo_123', 'original.jpg', 'image/jpeg', [255], [h.originalPhotosFolder.id]);
+          if (audioId) h.addFile(audioId, 'a.mp3', 'audio/mpeg', [73, 68, 51], [h.audioFolder.id]);
+          const result = bulk
+            ? h.api.bulkDeletePins({ __editToken: 'valid-token', ids: ['a'], expectedFileIds: { 'a': fileId } })
+            : h.api.deletePin({ __editToken: 'valid-token', id: 'a', expectedFileIds: { 'a': fileId } });
+          if (width < 21) {
+            assert.equal(result.errorCode, 'IMPORT_RECEIPT_CORRUPTED', JSON.stringify(result));
+            assert.equal(columns, width + spare);
+            assert.equal(h.mapRow('a')[6], fileId);
+            assert.equal(h.fileExists(fileId), true);
+            assert.equal(h.fileExists('original_photo_123'), true);
+            if (audioId) assert.equal(h.fileExists(audioId), true);
+            assert.deepEqual(receipts.rows, [RECEIPT_HEADERS.slice(0, width), owner]);
+            assert.equal(h.audit.sheetWrites, 0);
+            assert.equal(h.audit.locks.held, false);
+            continue;
+          }
+          assert.equal(result.ok, true, JSON.stringify(result));
+          assert.equal(h.mapRow('a'), undefined);
+          assert.equal(h.fileExists(fileId), false);
+          assert.equal(h.fileExists('original_photo_123'), true);
+          if (audioId) assert.equal(h.fileExists(audioId), false);
+          assert.deepEqual(receipts.rows[0], RECEIPT_HEADERS);
+          assert.deepEqual(receipts.rows[1], owner);
+          assert.equal(receipts.rows.find(row => row[18] === 'delete-pin-photo')[4], 'completed');
+          assert.equal(h.audit.drive.callsWhileLocked, 0);
+          assert.equal(h.audit.locks.held, false);
+          assert.equal(h.audit.locks.nestedAttempts, 0);
+        }
+      });
+    }
+  }
+}
+
+for (const mode of ['create-pin', 'attach-existing-pin', 'replace-existing-audio', 'remove']) {
+  test('audio operations preserve missing or damaged history before Drive access: ' + mode, () => {
+    for (const rows of [null, [], [['wrong']], [RECEIPT_HEADERS.slice(0, 16)], [RECEIPT_HEADERS.slice(0, 17)]]) {
+      const audioId = mode === 'attach-existing-pin' ? '' : 'managed_audio_123';
+      const h = makeHarness({ sheets: sheetsWithPin(pinRow({ audioId })) });
+      if (rows) h.sheets.get('import_receipts').rows.splice(0, 1, ...rows);
+      else h.sheets.delete('import_receipts');
+      const result = mode === 'remove'
+        ? h.api.removePinAudio({ __editToken: 'valid-token', pinId: 'pin-existing-0001', expectedUpdatedAt: '2026/07/22 11:59:00' })
+        : h.api.saveImportAudioItem(mode === 'create-pin' ? audioPayload() : existingRequest(mode));
+      assert.equal(result.errorCode, rows ? 'IMPORT_RECEIPT_CORRUPTED' : 'IMPORT_RECEIPT_SHEET_MISSING', JSON.stringify(result));
+      assert.match(result.error, /Copy your input.*administrator.*Restore/);
+      assert.equal(h.sheets.has('import_receipts'), !!rows);
+      assert.equal(h.audit.sheetWrites, 0);
+      assert.equal(h.audit.drive.creates + h.audit.drive.trashes + h.audit.drive.moves + h.audit.drive.shares, 0);
+      assert.equal(h.audit.locks.held, false);
+    }
+  });
+}
+
 test('client import cannot preempt the internal audio cleanup receipt namespace', () => {
   const targetPinId = 'pin-cleanup-namespace';
   const targetAudioId = 'managed_cleanup_namespace_1';
@@ -66,7 +145,7 @@ test('client import cannot preempt the internal audio cleanup receipt namespace'
   assert.equal(clientReceipt.ok, true);
 
   const result = plain(harness.api.deletePin({
-    __editToken: 'valid-token', id: targetPinId
+    __editToken: 'valid-token', id: targetPinId, expectedFileIds: { [targetPinId]: '' }
   }));
   assert.equal(result.ok, true);
   assert.equal(harness.mapRow(targetPinId), undefined);
@@ -95,6 +174,7 @@ test('attach-existing-pin preserves all metadata and rejects CAS or existing aud
   assert.equal(result.pin.title, '既存ピン');
   assert.equal(result.pin.description, '維持する説明');
   assert.equal(result.pin.hasAudio, true);
+  assert.deepEqual(result.pin.permissions, { canEdit: true, canDelete: true, canDuplicate: true });
   assert.equal(Object.hasOwn(result.pin, 'audioId'), false);
 
   const stale = makeHarness({ sheets: sheetsWithPin(pinRow()) });
@@ -209,6 +289,7 @@ test('removePinAudio clears the sheet first, preserves metadata, and deletes onl
   }));
   assert.equal(result.ok, true);
   assert.equal(result.pin.hasAudio, false);
+  assert.deepEqual(result.pin.permissions, { canEdit: true, canDelete: true, canDuplicate: true });
   assert.equal(result.pin.title, '既存ピン');
   assert.equal(Object.hasOwn(result.pin, 'audioId'), false);
   assert.equal(harness.mapRow('pin-existing-0001')[15], '');
@@ -372,7 +453,7 @@ test('deletePin removes the sheet row before managed audio cleanup', () => {
   const audioId = 'managed_delete_audio_123';
   const harness = makeHarness({ sheets: sheetsWithPin(pinRow({ audioId })) });
   harness.addFile(audioId, 'delete.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const result = plain(harness.api.deletePin({ __editToken: 'valid-token', id: 'pin-existing-0001' }));
+  const result = plain(harness.api.deletePin({ __editToken: 'valid-token', id: 'pin-existing-0001', expectedFileIds: { 'pin-existing-0001': '' } }));
   assert.equal(result.ok, true);
   assert.equal(harness.sheets.get('map_info').rows.length, 1);
   assert.equal(harness.fileExists(audioId), false);
@@ -390,7 +471,7 @@ test('bulkDeletePins removes rows before cleaning each managed audio attachment'
   harness.addFile(firstAudioId, 'first.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
   harness.addFile(secondAudioId, 'second.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
   const result = plain(harness.api.bulkDeletePins({
-    __editToken: 'valid-token', ids: ['pin-audio-a', 'pin-audio-b']
+    __editToken: 'valid-token', ids: ['pin-audio-a', 'pin-audio-b'], expectedFileIds: { 'pin-audio-a': '', 'pin-audio-b': '' }
   }));
   assert.equal(result.ok, true);
   assert.equal(result.deletedCount, 2);
@@ -405,7 +486,20 @@ test('bulkDeletePins removes rows before cleaning each managed audio attachment'
   assert.equal(trashIndexes.every((index) => index > deleteIndex), true);
 });
 
-test('deletePin uses the locked current audio after photo trash when only audio changed', () => {
+// The unlocked read sees the old audio. Another editor saves before our commit lock.
+function changeAudioAfterSnapshot(harness, pinId, nextId) {
+  const sheet = harness.sheets.get('map_info');
+  const getDataRange = sheet.getDataRange;
+  sheet.getDataRange = function() {
+    sheet.getDataRange = getDataRange;
+    const rows = sheet.getDataRange().getValues();
+    assert.equal(harness.audit.locks.held, false);
+    harness.mapRow(pinId)[15] = nextId;
+    return { getValues: () => rows };
+  };
+}
+
+test('deletePin uses the locked current audio after the initial snapshot when only audio changed', () => {
   const photoId = 'managed_photo_concurrent_1';
   const oldAudioId = 'managed_audio_concurrent_old';
   const currentAudioId = 'managed_audio_concurrent_new';
@@ -413,19 +507,14 @@ test('deletePin uses the locked current audio after photo trash when only audio 
   sheets.import_receipts.push(photoOwnershipReceipt(
     'pin-existing-0001', photoId, 'managed_photos_12345'
   ));
-  let harness;
-  harness = makeHarness({
-    sheets,
-    afterTrash(file) {
-      if (file.id === photoId) harness.mapRow('pin-existing-0001')[15] = currentAudioId;
-    }
-  });
+  const harness = makeHarness({ sheets });
+  changeAudioAfterSnapshot(harness, 'pin-existing-0001', currentAudioId);
   harness.addFile(photoId, 'photo.jpg', 'image/jpeg', [0xff, 0xd8, 0xff], [harness.photosFolder.id]);
   harness.addFile(oldAudioId, 'old.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
   harness.addFile(currentAudioId, 'new.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
 
   const result = plain(harness.api.deletePin({
-    __editToken: 'valid-token', id: 'pin-existing-0001'
+    __editToken: 'valid-token', id: 'pin-existing-0001', expectedFileIds: { 'pin-existing-0001': photoId }
   }));
   assert.equal(result.ok, true);
   assert.equal(harness.mapRow('pin-existing-0001'), undefined);
@@ -434,7 +523,7 @@ test('deletePin uses the locked current audio after photo trash when only audio 
   assert.equal(harness.fileExists(oldAudioId), true);
 });
 
-test('bulkDeletePins uses each locked current audio after photo trash when only audio changed', () => {
+test('bulkDeletePins uses each locked current audio after the initial snapshot when only audio changed', () => {
   const photoId = 'managed_photo_concurrent_2';
   const oldAudioId = 'managed_audio_bulk_old_12';
   const currentAudioId = 'managed_audio_bulk_new_12';
@@ -444,19 +533,14 @@ test('bulkDeletePins uses each locked current audio after photo trash when only 
   sheets.import_receipts.push(photoOwnershipReceipt(
     'pin-bulk-concurrent', photoId, 'managed_photos_12345'
   ));
-  let harness;
-  harness = makeHarness({
-    sheets,
-    afterTrash(file) {
-      if (file.id === photoId) harness.mapRow('pin-bulk-concurrent')[15] = currentAudioId;
-    }
-  });
+  const harness = makeHarness({ sheets });
+  changeAudioAfterSnapshot(harness, 'pin-bulk-concurrent', currentAudioId);
   harness.addFile(photoId, 'photo.jpg', 'image/jpeg', [0xff, 0xd8, 0xff], [harness.photosFolder.id]);
   harness.addFile(oldAudioId, 'old.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
   harness.addFile(currentAudioId, 'new.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
 
   const result = plain(harness.api.bulkDeletePins({
-    __editToken: 'valid-token', ids: ['pin-bulk-concurrent']
+    __editToken: 'valid-token', ids: ['pin-bulk-concurrent'], expectedFileIds: { 'pin-bulk-concurrent': photoId }
   }));
   assert.equal(result.ok, true);
   assert.equal(result.deletedCount, 1);
@@ -474,7 +558,7 @@ test('deletePin creates a new cleanup generation after an A delete failure and B
   const harness = makeHarness({ sheets, failMapDeleteOnce: true });
   harness.addFile(audioA, 'a.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
   harness.addFile(audioB, 'b.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', id: 'pin-generation-single' };
+  const request = { __editToken: 'valid-token', id: 'pin-generation-single', expectedFileIds: { 'pin-generation-single': '' } };
 
   assert.throws(() => harness.api.deletePin(request), /private map delete failure/);
   assert.notEqual(harness.mapRow('pin-generation-single'), undefined);
@@ -499,7 +583,7 @@ test('bulkDeletePins creates a new cleanup generation after an A delete failure 
   const harness = makeHarness({ sheets, failMapDeleteRowsOnce: true });
   harness.addFile(audioA, 'a.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
   harness.addFile(audioB, 'b.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', ids: ['pin-generation-bulk'] };
+  const request = { __editToken: 'valid-token', ids: ['pin-generation-bulk'], expectedFileIds: { 'pin-generation-bulk': '' } };
 
   const first = plain(harness.api.bulkDeletePins(request));
   assert.equal(first.ok, true);
@@ -526,7 +610,7 @@ test('deletePin does not adopt a completed old cleanup generation for a new phot
     sheets: sheetsWithPin(pinRow({ id: pinId, audioId: audioA }))
   });
   harness.addFile(audioA, 'a.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', id: pinId };
+  const request = { __editToken: 'valid-token', id: pinId, expectedFileIds: { [pinId]: '' } };
   const first = plain(harness.api.deletePin(request));
   assert.equal(first.ok, true);
   assert.equal(audioCleanupRows(harness, 'delete-pin-audio', pinId).length, 1);
@@ -545,23 +629,17 @@ test('deletePin does not adopt a completed old cleanup generation for a new phot
   assert.equal(harness.audit.locks.nestedAttempts, 0);
 });
 
-test('deletePin journals audio attached after photo trash and replays a transient trash failure', () => {
+test('deletePin journals audio attached after the initial snapshot and replays a transient trash failure', () => {
   const pinId = 'pin-none-audio-single-trash';
   const photoId = 'managed_photo_none_single_trash';
   const audioB = 'managed_audio_none_single_trash';
   const sheets = sheetsWithPin(pinRow({ id: pinId, fileId: photoId, audioId: '' }));
   sheets.import_receipts.push(photoOwnershipReceipt(pinId, photoId, 'managed_photos_12345'));
-  let harness;
-  harness = makeHarness({
-    sheets,
-    failTrashOnceId: audioB,
-    afterTrash(file) {
-      if (file.id === photoId) harness.mapRow(pinId)[15] = audioB;
-    }
-  });
+  const harness = makeHarness({ sheets, failTrashOnceId: audioB });
+  changeAudioAfterSnapshot(harness, pinId, audioB);
   harness.addFile(photoId, 'photo.jpg', 'image/jpeg', [0xff, 0xd8, 0xff], [harness.photosFolder.id]);
   harness.addFile(audioB, 'b.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', id: pinId };
+  const request = { __editToken: 'valid-token', id: pinId, expectedFileIds: { [pinId]: photoId } };
 
   const first = plain(harness.api.deletePin(request));
   assert.equal(first.ok, true);
@@ -576,23 +654,17 @@ test('deletePin journals audio attached after photo trash and replays a transien
   assert.equal(harness.fileExists(audioB), false);
 });
 
-test('bulkDeletePins journals audio attached after photo trash and replays a transient trash failure', () => {
+test('bulkDeletePins journals audio attached after the initial snapshot and replays a transient trash failure', () => {
   const pinId = 'pin-none-audio-bulk-trash';
   const photoId = 'managed_photo_none_bulk_trash';
   const audioB = 'managed_audio_none_bulk_trash';
   const sheets = sheetsWithPin(pinRow({ id: pinId, fileId: photoId, audioId: '' }));
   sheets.import_receipts.push(photoOwnershipReceipt(pinId, photoId, 'managed_photos_12345'));
-  let harness;
-  harness = makeHarness({
-    sheets,
-    failTrashOnceId: audioB,
-    afterTrash(file) {
-      if (file.id === photoId) harness.mapRow(pinId)[15] = audioB;
-    }
-  });
+  const harness = makeHarness({ sheets, failTrashOnceId: audioB });
+  changeAudioAfterSnapshot(harness, pinId, audioB);
   harness.addFile(photoId, 'photo.jpg', 'image/jpeg', [0xff, 0xd8, 0xff], [harness.photosFolder.id]);
   harness.addFile(audioB, 'b.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', ids: [pinId] };
+  const request = { __editToken: 'valid-token', ids: [pinId], expectedFileIds: { [pinId]: photoId } };
 
   const first = plain(harness.api.bulkDeletePins(request));
   assert.equal(first.ok, true);
@@ -609,23 +681,17 @@ test('bulkDeletePins journals audio attached after photo trash and replays a tra
   assert.equal(harness.fileExists(audioB), false);
 });
 
-test('deletePin journals audio attached after photo trash before a transient structure failure', () => {
+test('deletePin journals audio attached after the initial snapshot before a transient structure failure', () => {
   const pinId = 'pin-none-audio-single-structure';
   const photoId = 'managed_photo_none_single_structure';
   const audioB = 'managed_audio_none_single_structure';
   const sheets = sheetsWithPin(pinRow({ id: pinId, fileId: photoId, audioId: '' }));
   sheets.import_receipts.push(photoOwnershipReceipt(pinId, photoId, 'managed_photos_12345'));
-  let harness;
-  harness = makeHarness({
-    sheets,
-    failStructureOnce: true,
-    afterTrash(file) {
-      if (file.id === photoId) harness.mapRow(pinId)[15] = audioB;
-    }
-  });
+  const harness = makeHarness({ sheets, failStructureOnce: true });
+  changeAudioAfterSnapshot(harness, pinId, audioB);
   harness.addFile(photoId, 'photo.jpg', 'image/jpeg', [0xff, 0xd8, 0xff], [harness.photosFolder.id]);
   harness.addFile(audioB, 'b.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', id: pinId };
+  const request = { __editToken: 'valid-token', id: pinId, expectedFileIds: { [pinId]: photoId } };
 
   const first = plain(harness.api.deletePin(request));
   assert.equal(first.ok, true);
@@ -640,23 +706,17 @@ test('deletePin journals audio attached after photo trash before a transient str
   assert.equal(harness.fileExists(audioB), false);
 });
 
-test('bulkDeletePins journals audio attached after photo trash before a transient structure failure', () => {
+test('bulkDeletePins journals audio attached after the initial snapshot before a transient structure failure', () => {
   const pinId = 'pin-none-audio-bulk-structure';
   const photoId = 'managed_photo_none_bulk_structure';
   const audioB = 'managed_audio_none_bulk_structure';
   const sheets = sheetsWithPin(pinRow({ id: pinId, fileId: photoId, audioId: '' }));
   sheets.import_receipts.push(photoOwnershipReceipt(pinId, photoId, 'managed_photos_12345'));
-  let harness;
-  harness = makeHarness({
-    sheets,
-    failStructureOnce: true,
-    afterTrash(file) {
-      if (file.id === photoId) harness.mapRow(pinId)[15] = audioB;
-    }
-  });
+  const harness = makeHarness({ sheets, failStructureOnce: true });
+  changeAudioAfterSnapshot(harness, pinId, audioB);
   harness.addFile(photoId, 'photo.jpg', 'image/jpeg', [0xff, 0xd8, 0xff], [harness.photosFolder.id]);
   harness.addFile(audioB, 'b.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', ids: [pinId] };
+  const request = { __editToken: 'valid-token', ids: [pinId], expectedFileIds: { [pinId]: photoId } };
 
   const first = plain(harness.api.bulkDeletePins(request));
   assert.equal(first.ok, true);
@@ -679,7 +739,7 @@ test('deletePin journals trash-once cleanup and replay converges after the row i
     sheets: sheetsWithPin(pinRow({ audioId })), failTrashOnceId: audioId
   });
   harness.addFile(audioId, 'delete.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', id: 'pin-existing-0001' };
+  const request = { __editToken: 'valid-token', id: 'pin-existing-0001', expectedFileIds: { 'pin-existing-0001': '' } };
   const first = plain(harness.api.deletePin(request));
   assert.equal(first.ok, true);
   assert.equal(first.cleanupRequired, true);
@@ -701,7 +761,7 @@ test('bulkDeletePins journals trash-once cleanup and replay converges after the 
   const sheets = sheetsWithPin(pinRow({ id: 'pin-bulk-trash', audioId }));
   const harness = makeHarness({ sheets, failTrashOnceId: audioId });
   harness.addFile(audioId, 'delete.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', ids: ['pin-bulk-trash'] };
+  const request = { __editToken: 'valid-token', ids: ['pin-bulk-trash'], expectedFileIds: { 'pin-bulk-trash': '' } };
   const first = plain(harness.api.bulkDeletePins(request));
   assert.equal(first.ok, true);
   assert.equal(first.deletedCount, 1);
@@ -718,16 +778,17 @@ test('bulkDeletePins journals trash-once cleanup and replay converges after the 
   assert.equal(audioCleanupRows(harness, 'delete-pin-audio', 'pin-bulk-trash')[0][4], 'completed');
 });
 
-test('deletePin structure failure leaves the audio-linked row intact and retry succeeds', () => {
+test('deletePin defers audio folder failure until after row deletion and retry succeeds', () => {
   const audioId = 'managed_delete_structure_1';
   const harness = makeHarness({
     sheets: sheetsWithPin(pinRow({ audioId })), failStructureOnce: true
   });
   harness.addFile(audioId, 'delete.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', id: 'pin-existing-0001' };
+  const request = { __editToken: 'valid-token', id: 'pin-existing-0001', expectedFileIds: { 'pin-existing-0001': '' } };
   const first = plain(harness.api.deletePin(request));
-  assert.equal(first.ok, false);
-  assert.notEqual(harness.mapRow('pin-existing-0001'), undefined);
+  assert.equal(first.ok, true);
+  assert.deepEqual(first.cleanupPendingIds, [request.id]);
+  assert.equal(harness.mapRow(request.id), undefined);
   assert.equal(harness.fileExists(audioId), true);
 
   const replay = plain(harness.api.deletePin(request));
@@ -736,22 +797,119 @@ test('deletePin structure failure leaves the audio-linked row intact and retry s
   assert.equal(harness.fileExists(audioId), false);
 });
 
-test('bulkDeletePins structure failure leaves every audio-linked row intact and retry succeeds', () => {
+test('bulkDeletePins defers folder failure without blocking another pin and retry succeeds', () => {
   const audioId = 'managed_bulk_structure_12';
   const sheets = sheetsWithPin(pinRow({ id: 'pin-bulk-structure', audioId }));
+  sheets.map_info.push(pinRow({ id: 'plain-pin' }));
   const harness = makeHarness({ sheets, failStructureOnce: true });
   harness.addFile(audioId, 'delete.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', ids: ['pin-bulk-structure'] };
+  const request = { __editToken: 'valid-token', ids: ['pin-bulk-structure', 'plain-pin'], expectedFileIds: { 'pin-bulk-structure': '', 'plain-pin': '' } };
   const first = plain(harness.api.bulkDeletePins(request));
-  assert.equal(first.ok, false);
-  assert.notEqual(harness.mapRow('pin-bulk-structure'), undefined);
+  assert.equal(first.ok, true);
+  assert.equal(first.deletedCount, 2);
+  assert.deepEqual(first.cleanupPendingIds, ['pin-bulk-structure']);
+  assert.equal(harness.sheets.get('map_info').getLastRow(), 1);
   assert.equal(harness.fileExists(audioId), true);
 
   const replay = plain(harness.api.bulkDeletePins(request));
   assert.equal(replay.ok, true);
-  assert.equal(replay.deletedCount, 1);
+  assert.equal(replay.deletedCount, 0);
   assert.equal(harness.mapRow('pin-bulk-structure'), undefined);
   assert.equal(harness.fileExists(audioId), false);
+});
+
+for (const mode of ['managed', 'original', 'source', 'photo', 'audio', 'restored']) {
+  test('trashed audio folder leaves a replayable record and protects ' + mode, () => {
+    const audioId = 'managed_delete_folder_audio';
+    const sheets = sheetsWithPin(pinRow({ id: 'a', audioId }));
+    const harness = makeHarness({ sheets });
+    const parent = mode === 'original' ? harness.originalAudioFolder.id : harness.audioFolder.id;
+    harness.addFile(audioId, 'delete.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [parent]);
+    harness.audioFolder.trashed = true;
+    const request = { __editToken: 'valid-token', ids: ['a'], cleanupOnly: true };
+    const result = plain(harness.api.deletePin({ __editToken: 'valid-token', id: 'a', expectedFileIds: { 'a': '' } }));
+    assert.deepEqual(result.cleanupPendingIds, ['a']);
+    assert.equal(harness.mapRow('a'), undefined);
+    assert.deepEqual(plain(harness.api.bulkDeletePins(request)).cleanupPendingIds, ['a']);
+    const journal = audioCleanupRows(harness, 'delete-pin-audio', 'a')[0];
+    assert.equal(journal[4], 'cleanup_pending');
+    assert.equal(harness.audit.drive.trashes, 0);
+    harness.audioFolder.trashed = false;
+    if (mode === 'source') {
+      const source = photoOwnershipReceipt('other', 'other-file', '');
+      source[16] = audioId;
+      harness.sheets.get('import_receipts').appendRow(source);
+    }
+    if (mode === 'photo' || mode === 'audio' || mode === 'restored') {
+      harness.sheets.get('map_info').appendRow(pinRow({
+        id: mode === 'restored' ? 'a' : 'b', fileId: mode === 'photo' ? audioId : '',
+        audioId: mode === 'audio' ? audioId : ''
+      }));
+    }
+    const replay = plain(harness.api.bulkDeletePins(request));
+    assert.equal(replay.deletedCount, 0);
+    assert.equal(harness.fileExists(audioId), mode !== 'managed');
+    assert.equal(journal[4], mode === 'restored' ? 'cleanup_pending' : 'completed');
+    assert.equal(harness.audit.drive.callsWhileLocked, 0);
+    assert.equal(harness.audit.drive.moves + harness.audit.drive.shares, 0);
+    assert.equal(harness.audit.locks.held, false);
+  });
+}
+
+test('corrupt audio journal blocks deletion before any folder or row mutation', () => {
+  const harness = makeHarness({ sheets: sheetsWithPin(pinRow({ id: 'a', audioId: 'managed_audio_123' })) });
+  harness.audioFolder.trashed = true;
+  const request = { __editToken: 'valid-token', id: 'a', expectedFileIds: { 'a': '' } };
+  assert.equal(harness.api.deletePin(request).ok, true);
+  audioCleanupRows(harness, 'delete-pin-audio', 'a')[0][0] = 'bad-key';
+  harness.sheets.get('map_info').appendRow(pinRow({ id: 'a' }));
+  assert.equal(harness.api.deletePin(request).ok, false);
+  assert.ok(harness.mapRow('a'));
+  assert.equal(harness.audit.drive.trashes, 0);
+});
+
+test('a pin returning before audio reconciliation is pending, never counted as completed', () => {
+  const audioId = 'managed_audio_returned';
+  const harness = makeHarness({ sheets: sheetsWithPin(pinRow({ id: 'a', audioId })), failStructureOnce: true });
+  harness.addFile(audioId, 'a.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
+  assert.equal(harness.api.deletePin({ __editToken: 'valid-token', id: 'a', expectedFileIds: { 'a': '' } }).cleanupRequired, true);
+  const map = harness.sheets.get('map_info');
+  const before = harness.audit.locks.releases;
+  const lastRow = map.getLastRow;
+  map.getLastRow = () => {
+    if (harness.audit.locks.releases > before && !harness.mapRow('a')) {
+      map.appendRow(pinRow({ id: 'a', fileId: 'new-photo-id' }));
+    }
+    return lastRow();
+  };
+  const replay = harness.api.bulkDeletePins({ __editToken: 'valid-token', ids: ['a'], cleanupOnly: true });
+  assert.equal(harness.mapRow('a')[6], 'new-photo-id');
+  assert.equal(harness.fileExists(audioId), true);
+  assert.equal(replay.completedCount, 0);
+  assert.equal(replay.pendingCount, 1);
+  assert.equal(harness.audit.locks.held, false);
+});
+
+test('recovery resumes reserved audio after interruption and counts audio and photo for one pin once', () => {
+  const audioId = 'managed_audio_interrupted';
+  const fileId = 'managed_photo_interrupted';
+  const sheets = sheetsWithPin(pinRow({ id: 'a', audioId, fileId }));
+  sheets.import_receipts.push(photoOwnershipReceipt('a', fileId, 'managed_photos_12345'));
+  const first = makeHarness({ sheets, failMapDeleteOnce: true });
+  assert.throws(() => first.api.deletePin({ __editToken: 'valid-token', id: 'a', expectedFileIds: { 'a': fileId } }), /map delete failure/);
+  const receipts = first.sheets.get('import_receipts').rows;
+  assert.equal(audioCleanupRows(first, 'delete-pin-audio', 'a')[0][4], 'reserved');
+  // Simulate a new session after row deletion but before the state update.
+  const retry = makeHarness({ sheets: { import_receipts: receipts } });
+  retry.addFile(audioId, 'a.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [retry.audioFolder.id]);
+  retry.addFile(fileId, 'p.jpg', 'image/jpeg', [0xff, 0xd8, 0xff], [retry.photosFolder.id]);
+  const replay = retry.api.bulkDeletePins({ __editToken: 'valid-token', ids: ['a'], cleanupOnly: true });
+  assert.equal(replay.completedCount, 1);
+  assert.equal(replay.pendingCount, 0);
+  assert.equal(retry.fileExists(audioId), false);
+  assert.equal(retry.fileExists(fileId), false);
+  assert.equal(retry.audit.drive.callsWhileLocked, 0);
+  assert.equal(retry.audit.locks.held, false);
 });
 
 test('deletePin reaches journaled audio cleanup after post-map relation failure', () => {
@@ -763,7 +921,7 @@ test('deletePin reaches journaled audio cleanup after post-map relation failure'
   ];
   const harness = makeHarness({ sheets, failRelationWriteOnce: true });
   harness.addFile(audioId, 'delete.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', id: 'pin-existing-0001' };
+  const request = { __editToken: 'valid-token', id: 'pin-existing-0001', expectedFileIds: { 'pin-existing-0001': '' } };
   assert.throws(() => harness.api.deletePin(request), /private relation write failure/);
   assert.equal(harness.mapRow('pin-existing-0001'), undefined);
   assert.equal(harness.fileExists(audioId), false);
@@ -783,7 +941,7 @@ test('bulkDeletePins reaches every journaled audio cleanup after post-map relati
   ];
   const harness = makeHarness({ sheets, failRelationWriteOnce: true });
   harness.addFile(audioId, 'delete.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
-  const request = { __editToken: 'valid-token', ids: ['pin-bulk-relation'] };
+  const request = { __editToken: 'valid-token', ids: ['pin-bulk-relation'], expectedFileIds: { 'pin-bulk-relation': '' } };
   assert.throws(() => harness.api.bulkDeletePins(request), /private relation write failure/);
   assert.equal(harness.mapRow('pin-bulk-relation'), undefined);
   assert.equal(harness.fileExists(audioId), false);
@@ -792,4 +950,46 @@ test('bulkDeletePins reaches every journaled audio cleanup after post-map relati
   const replay = plain(harness.api.bulkDeletePins(request));
   assert.equal(replay.ok, true);
   assert.equal(harness.sheets.get('route_pins').getLastRow(), 1);
+});
+
+test('bulk delete reports pending audio and photo IDs independently and replays both without deleting more pins', () => {
+  const photoId = 'managed_photo_replay';
+  const audioId = 'managed_audio_replay';
+  const sheets = sheetsWithPin(pinRow({ id: 'photo-pin', fileId: photoId }));
+  sheets.import_receipts.push(photoOwnershipReceipt('photo-pin', photoId, 'managed_photos_12345'));
+  sheets.map_info.push(pinRow({ id: 'audio-pin', audioId }), pinRow({ id: 'keep' }));
+  const harness = makeHarness({ sheets, failTrashOnceId: audioId });
+  harness.addFile(audioId, 'a.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
+  const request = { __editToken: 'valid-token', ids: ['photo-pin', 'audio-pin'], expectedFileIds: { 'photo-pin': photoId, 'audio-pin': '' } };
+  const first = plain(harness.api.bulkDeletePins(request));
+  assert.deepEqual(first.failedIds, []);
+  assert.equal(first.deletedCount, 2);
+  assert.equal(first.cleanupRequired, true);
+  assert.deepEqual(first.cleanupPendingIds.sort(), ['audio-pin', 'photo-pin']);
+  harness.addFile(photoId, 'p.jpg', 'image/jpeg', [0xff, 0xd8, 0xff], [harness.photosFolder.id]);
+  const replay = plain(harness.api.bulkDeletePins({ ...request, cleanupOnly: true }));
+  assert.equal(replay.deletedCount, 0);
+  assert.equal(replay.cleanupRequired, false);
+  assert.equal(harness.fileExists(audioId), false);
+  assert.equal(harness.fileExists(photoId), false);
+  assert.ok(harness.mapRow('keep'));
+  assert.equal(harness.audit.drive.callsWhileLocked, 0);
+  assert.equal(harness.audit.locks.held, false);
+});
+
+test('pin delete audio preflight does not migrate a directly linked Drive source under a structure lock', () => {
+  const photoId = 'source_drive_photo_123';
+  const audioId = 'managed_audio_source_123';
+  const sheets = sheetsWithPin(pinRow({ fileId: photoId, audioId }));
+  const source = photoOwnershipReceipt('pin-existing-0001', photoId, '');
+  source[16] = photoId;
+  sheets.import_receipts.push(source);
+  const harness = makeHarness({ sheets });
+  harness.addFile(photoId, 'source.jpg', 'image/jpeg', [0xff, 0xd8, 0xff], [harness.rootId]);
+  harness.addFile(audioId, 'a.mp3', 'audio/mpeg', [0x49, 0x44, 0x33], [harness.audioFolder.id]);
+  assert.equal(harness.api.deletePin({ __editToken: 'valid-token', id: 'pin-existing-0001', expectedFileIds: { 'pin-existing-0001': photoId } }).ok, true);
+  assert.deepEqual(harness.files.get(photoId).parentIds, [harness.rootId]);
+  assert.equal(harness.fileExists(photoId), true);
+  assert.equal(harness.fileExists(audioId), false);
+  assert.equal(harness.audit.drive.callsWhileLocked, 0);
 });

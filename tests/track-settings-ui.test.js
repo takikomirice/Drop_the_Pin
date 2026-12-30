@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const importLanguage = require('./import-i18n-harness');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 
@@ -28,7 +29,9 @@ test('saved track editing reuses the import preview fields with isolated state',
     'track-import-preview-color', 'track-import-preview-line-style', 'track-import-preview-visible'
   ]) assert.match(open, new RegExp(id));
   assert.match(open, /renderColorPaletteButtons/);
-  assert.match(open, /ルート表示設定を編集/);
+  assert.match(open, /getElementById\('track-import-preview-title'\)\.textContent = DtpI18n\.t\('edit\.editRouteDisplaySettings'\)/);
+  assert.equal(importLanguage('ja').t('edit.editRouteDisplaySettings'), 'ルート表示設定を編集');
+  assert.equal(importLanguage('en').t('edit.editRouteDisplaySettings'), 'Edit route display settings');
   assert.match(open, /openOverlay\('track-import-preview-overlay'\)/);
   assert.doesNotMatch(open, /track-import-preview-line-width/);
   assert.doesNotMatch(open, /normalizeTrackForState/);
@@ -47,7 +50,8 @@ test('saved track settings submit once with an edit token and retry the frozen p
   assert.match(submit, /lineWidth\s*!==\s*4/);
   assert.match(submit, /applyTrackDisplaySettingsToClient/);
   assert.match(submit, /TRACK_CLIENT_SYNC_FAILED/);
-  assert.match(submit, /retryable\s*=\s*serverAcknowledged\s*\?\s*false/);
+  assert.match(submit, /edit\.retryable = false/);
+  assert.match(submit, /TRACK_STORAGE_BUSY/);
   assert.match(retry, /submittedPayload/);
   assert.match(retry, /submitTrackDisplaySettings/);
 });
@@ -118,10 +122,18 @@ test('track edit participates in production busy and mutation policy', () => {
 });
 
 test('track settings errors use fixed messages and never expose raw server details', () => {
-  const context = {};
-  vm.runInNewContext(`${functionSource('trackDisplaySettingsFailureMessage')}\nthis.message = trackDisplaySettingsFailureMessage;`, context);
-  assert.match(context.message({ errorCode: 'TRACK_NOT_FOUND', error: 'raw secret' }), /見つかりません/);
-  assert.match(context.message({ errorCode: 'TRACK_METADATA_UPDATE_FAILED', error: 'raw secret' }), /更新できません/);
-  assert.match(context.message({ errorCode: 'TRACK_CLIENT_SYNC_FAILED', error: 'raw secret' }), /再読み込み/);
-  assert.doesNotMatch(context.message({ errorCode: 'UNKNOWN', error: 'raw secret' }), /raw secret/);
+  for (const language of ['ja', 'en']) {
+    const context = { DtpI18n: importLanguage(language) };
+    const message = vm.runInNewContext(`(${functionSource('trackDisplaySettingsFailureMessage')})`, context);
+    for (const [errorCode, ja, en] of [
+      ['TRACK_NOT_FOUND', /見つかりません/, /Route not found/],
+      ['TRACK_METADATA_UPDATE_FAILED', /再読み込み/, /Reload/],
+      ['TRACK_CLIENT_SYNC_FAILED', /再読み込み/, /Reload/],
+      ['UNKNOWN', /通信状態/, /Check your connection/]
+    ]) {
+      const text = message({ errorCode, error: 'raw secret' });
+      assert.match(text, language === 'ja' ? ja : en);
+      assert.doesNotMatch(text, /raw secret/);
+    }
+  }
 });

@@ -1,9 +1,10 @@
+const { markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function tagFor(id) {
   const match = indexHtml.match(new RegExp(`<[^>]+id=["']${id}["'][^>]*>`, 'i'));

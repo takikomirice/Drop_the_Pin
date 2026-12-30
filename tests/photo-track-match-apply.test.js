@@ -16,6 +16,7 @@ function loadModules() {
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     PIN_COLORS: [{ hex: '#2196f3', label: '青' }],
     PIN_ICONS: [{ id: 'photo', label: '写真' }],
     PIN_STATUSES: ['未対応'],
@@ -578,11 +579,12 @@ test('UTC minus zero is canonicalized in state and remains numeric at the Core b
 test('matched photos are selected by default and explicit partial selection applies only checked items', () => {
   const { jobCore, previewCore, matchCore, geometry } = loadModules();
   const source = job(jobCore).value;
-  const withSecondMatch = jobCore.addItem(source, {
+  const extra = {
     id: 'd', sourceType: 'photo', title: 'D', lat: null, lng: null,
     capturedAt: '2026-07-12T09:05:00', color: '#2196f3', icon: 'photo',
     uploadStatus: 'queued', runtime: { uploadFile: { name: 'd.jpg' }, previewUrl: 'blob:d' }
-  });
+  };
+  const withSecondMatch = jobCore.createJob({ ...source, items: [...source.items, extra] });
   const state = {};
   const controller = previewCore.create({
     state, getTracks: () => [track()], matchCore, trackGeometry: geometry,

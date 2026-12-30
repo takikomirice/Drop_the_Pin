@@ -20,6 +20,7 @@ function loadCore(extra = {}) {
   assert.notEqual(trackStart, -1, 'Expected TrackGeometryCore');
   assert.notEqual(trackEnd, -1, 'Expected track core boundary');
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     PIN_COLORS: [{ hex: '#e53935' }, { hex: '#2196f3' }],
     PIN_ICONS: [{ id: 'default' }],
     PIN_STATUSES: ['未対応', '対応中', '完了', '保留'],
@@ -330,7 +331,7 @@ test('metadata uses explicit own-property precedence and safe defaults', () => {
   ]), { sourceName: 'folder\\fallback.json' });
   assert.equal(filenameFallback.name, 'fallback');
   assert.equal(filenameFallback.sourceName, 'fallback.json');
-  assert.equal(draft(collection([feature(line([[139, 35]]))]), { sourceName: '' }).name, 'GeoJSONトラック');
+  assert.equal(draft(collection([feature(line([[139, 35]]))]), { sourceName: '' }).name, 'GeoJSON track');
 });
 
 test('parse itself rejects invalid whitelisted metadata before identity generation', () => {

@@ -1,12 +1,12 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const codeJs = fs.readFileSync(path.join(root, 'Code.js'), 'utf8');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8');
 
 const SHARE_HEADERS = ['createdAt', 'label', 'token', 'tags', 'tagMode', 'enabled', 'revokedAt', 'colors', 'routeIds'];
@@ -27,6 +27,7 @@ function createSheet(rows) {
     getRange(row, column, numRows = 1, numColumns = 1) {
       const sheet = this;
       const range = {
+        getFormulas: () => Array.from({ length: numRows }, () => Array(numColumns).fill('')),
         getValue() { return (sheet.rows[row - 1] || [])[column - 1]; },
         getValues() {
           return Array.from({ length: numRows }, (_, offset) => {
@@ -81,6 +82,7 @@ function loadApi(options = {}) {
   const geo = trackRows('geo-1', 'geojson', 1);
   const hidden = trackRows('not-selected', 'gpx', 2);
   const sheets = {
+    config: require('./legacy-access-fixture').legacyConfig(),
     share_links: createSheet(options.shareRows || [SHARE_HEADERS]),
     routes: createSheet(options.routeRows || [ROUTE_HEADERS, ['same', 'Pin same', '#1e88e5', 'straight', false, '', '', '', '', 0, true, true, true, 'solid']]),
     route_pins: createSheet(options.routePinRows || [ROUTE_PIN_HEADERS]),
@@ -100,13 +102,14 @@ function loadApi(options = {}) {
     Logger: { log() {} },
     ScriptApp: { getService: () => ({ getUrl: () => 'https://script.example/exec' }) },
     Utilities: { getUuid: () => 'new-share-token' },
+    LockService: require('./legacy-access-fixture').mutationLocks(),
     CacheService: { getScriptCache: () => ({ get: (key) => key === `EDIT_TOKEN_${EDIT_TOKEN}` ? '1' : null }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet }
   };
   vm.runInNewContext(`${codeJs}
 globalThis.__shareTargetsApi = {
-  ensureShareLinksSheet_, shareRowToLink_, normalizeShareRouteTargets_,
-  serializeShareRouteTargets_, parseShareRouteTargetsJson_, createShareLink,
+  ensureShareLinksSheet_, shareRowToLink_, parseShareRouteTargetsJson_, createShareLink,
   listShareLinks, getSharedViewData, getSharedRoadRouteCache_
 };`, context);
   return { api: context.__shareTargetsApi, sheets, spreadsheet };
@@ -136,27 +139,50 @@ test('routeTargetsJson is appended by header name without moving legacy or exten
   assert.equal(sheets.share_links.rows[1][10], undefined);
 });
 
-test('typed targets use a versioned canonical JSON format and type plus NUL plus id identity', () => {
-  const { api } = loadApi();
-  const targets = api.normalizeShareRouteTargets_([
+test('deployed GAS omits the old ID lookup and redundant share serializers', () => {
+  const gas = {};
+  vm.runInNewContext(codeJs, gas);
+  const retired = ['getExistingRouteIdSetForShare_', 'normalizeShareRouteIds_', 'serializeShareRouteIds_', 'serializeShareRouteTargets_'];
+  assert.deepEqual(retired.filter(name => name in gas), []);
+});
+
+test('missing, legacy and invalid selections cannot create a share or change headers', () => {
+  const valid = { type: 'pin-route', id: 'same' };
+  for (const payload of [
+    {}, { routeIds: [] }, { routeIds: ['same'] }, { routeIds: ['missing'] },
+    { routeTargets: null }, { routeTargets: 'all' }, { routeTargets: [null] },
+    { routeTargets: [valid, { type: 'other', id: 'same' }] },
+    { routeTargets: [{ type: 'pin-route', id: ['same'] }] },
+    { routeTargets: [{ type: 'gpx-route', id: 'missing' }] }
+  ]) {
+    const { api, sheets } = loadApi();
+    const result = api.createShareLink(withEditToken(payload));
+    assert.equal(result.ok, false, JSON.stringify(payload));
+    assert.deepEqual(sheets.share_links.rows, [SHARE_HEADERS]);
+  }
+});
+
+test('creation stores canonical typed targets and deduplicates by type plus id', () => {
+  const { api, sheets } = loadApi();
+  const created = api.createShareLink(withEditToken({ routeTargets: [
     { type: 'pin-route', id: ' same ' },
     { type: 'gpx-route', id: 'same' },
     { type: 'pin-route', id: 'same' },
-    { type: 'geojson-route', id: 'geo-1' },
-    { type: 'gpx-route', id: 'missing' }
-  ]);
+    { type: 'geojson-route', id: 'geo-1' }
+  ] }));
+  const targets = created.shareLink.routeTargets;
 
   assert.deepEqual(plain(targets), [
     { type: 'pin-route', id: 'same' },
     { type: 'gpx-route', id: 'same' },
     { type: 'geojson-route', id: 'geo-1' }
   ]);
-  const serialized = api.serializeShareRouteTargets_(targets);
+  const serialized = sheets.share_links.rows[1][9];
   assert.equal(serialized, targetJson(plain(targets)));
   assert.deepEqual(plain(api.parseShareRouteTargetsJson_(serialized)), { state: 'valid', targets: plain(targets) });
 });
 
-test('legacy all, none and selected pin routes preserve their old scope and never publish tracks', () => {
+test('blank and unknown selections never publish routes or rewrite the old scope', () => {
   const base = {
     routeRows: [ROUTE_HEADERS,
       ['route-a', 'Route A', '#1e88e5', 'straight', false, '', '', '', '', 0, true, true, true, 'solid'],
@@ -164,14 +190,26 @@ test('legacy all, none and selected pin routes preserve their old scope and neve
     routePinRows: [ROUTE_PIN_HEADERS, ['route-a', 'p1', 0, '', ''], ['route-b', 'p2', 0, '', '']],
     mapRows: [MAP_HEADERS, pinRow('p1'), pinRow('p2')]
   };
-  for (const [routeIds, expected] of [['', ['route-a', 'route-b']], ['__share_no_routes__', []], ['route-b', ['route-b']]]) {
-    const shareRows = [SHARE_HEADERS.concat(['routeTargetsJson']), ['now', 'Legacy', `legacy-${routeIds}`, '', 'or', true, '', '', routeIds, '']];
-    const { api } = loadApi(Object.assign({}, base, { shareRows }));
-    const result = api.getSharedViewData(`legacy-${routeIds}`);
+  const valid = { type: 'pin-route', id: 'route-b' };
+  for (const [routeIds, json] of [
+    ['', ''], ['__share_no_routes__', ''], ['route-b', '   '],
+    ['route-b', JSON.stringify({ v: 2, targets: [valid] })],
+    ['route-b', targetJson([valid, { type: 'constructor', id: 'route-a' }])],
+    ['route-b', targetJson([{ type: 'pin-route', id: ['route-b'] }])]
+  ]) {
+    const shareRows = [SHARE_HEADERS.concat(['routeTargetsJson']), ['now', 'Legacy', 'old', '', 'or', true, '', '', routeIds, json]];
+    const { api, sheets } = loadApi({ ...base, shareRows });
+    const result = api.getSharedViewData('old');
     assert.equal(result.ok, true);
-    assert.deepEqual(plain(result.routeGroups.map((route) => route.id)), expected);
-    assert.deepEqual(plain(result.routes.map((route) => [route.type, route.id])), expected.map((id) => ['pin-route', id]));
-    assert.equal(result.routes.some((route) => route.type !== 'pin-route'), false);
+    assert.equal(result.noRoutes, true);
+    assert.deepEqual(plain(result.allowedRouteIds), []);
+    assert.deepEqual(plain(result.shareLink.routeIds), ['__share_no_routes__']);
+    assert.equal(result.shareLink.routeTargets, null);
+    assert.deepEqual(plain(result.routeGroups), []);
+    assert.deepEqual(plain(result.routes), []);
+    assert.deepEqual(plain(result.pins.map(pin => pin.id)), ['p1', 'p2']);
+    assert.equal(api.listShareLinks(withEditToken()).items[0].routeTargetsState, 'invalid');
+    assert.deepEqual(sheets.share_links.rows, shareRows);
   }
 });
 
@@ -264,6 +302,9 @@ test('track public DTO contains display geometry only and omits private metadata
   const result = api.getSharedViewData('gpx-token');
   const route = plain(result.routes[0]);
 
+  assert.equal(result.noRoutes, false);
+  assert.deepEqual(plain(result.allowedRouteIds), []);
+  assert.deepEqual(plain(result.routeGroups), []);
   assert.deepEqual(Object.keys(route).sort(), [
     'bounds', 'color', 'description', 'distanceMeters', 'id', 'lineStyle', 'lineWidth', 'name', 'segments', 'type', 'visible'
   ]);
@@ -309,11 +350,25 @@ test('road cache authorization follows typed pin-route targets and rejects track
     routeCacheRows: [ROUTE_CACHE_HEADERS, [cacheKey, 'same', '[[35,139],[36,140]]', 'osrm', '2026-01-01T00:00:00.000Z', '']]
   };
   const headers = SHARE_HEADERS.concat(['routeTargetsJson']);
-  const denied = loadApi(Object.assign({}, common, { shareRows: [headers, ['now', 'Track only', 'track-only', '', 'or', true, '', '', '__share_no_routes__', targetJson([{ type: 'gpx-route', id: 'same' }])]] })).api;
-  const allowed = loadApi(Object.assign({}, common, { shareRows: [headers, ['now', 'Pin route', 'pin-route', '', 'or', true, '', '', 'same', targetJson([{ type: 'pin-route', id: 'same' }])]] })).api;
-
-  assert.deepEqual(plain(denied.getSharedRoadRouteCache_('track-only', 'same')), { ok: false });
-  assert.equal(allowed.getSharedRoadRouteCache_('pin-route', 'same').ok, true);
+  const pin = targetJson([{ type: 'pin-route', id: 'same' }]);
+  const track = targetJson([{ type: 'gpx-route', id: 'same' }]);
+  const { api, sheets } = loadApi({ ...common, shareRows: [
+    headers, ['now', 'Road', 'token', '', 'or', true, '', '', 'same', pin]
+  ] });
+  const read = () => api.getSharedRoadRouteCache_('token', 'same');
+  assert.equal(read().ok, true);
+  const row = sheets.share_links.rows[1];
+  for (const [ids, json] of [
+    ['same', track], ['same', ''], ['same', '{broken'], ['same', targetJson([])],
+    ['', pin], ['other', pin], ['__share_no_routes__', pin]
+  ]) {
+    row[8] = ids;
+    row[9] = json;
+    assert.deepEqual(plain(read()), { ok: false }, JSON.stringify([ids, json]));
+  }
+  row[8] = 'same';
+  row[6] = '2026-01-01T00:00:00.000Z';
+  assert.deepEqual(plain(read()), { ok: false });
 });
 
 test('share manager and shared viewer expose unified typed routes without edit affordances', () => {
@@ -325,6 +380,7 @@ test('share manager and shared viewer expose unified typed routes without edit a
   for (const id of ['shared-topbar', 'shared-display-name', 'shared-app-shell', 'shared-side-panel', 'shared-pin-list', 'shared-route-list', 'shared-mobile-sheet-tabs']) {
     assert.match(sharedHtml, new RegExp(`id=["']${id}["']`));
   }
-  assert.match(sharedHtml, /Array\.isArray\(result\.routes\)[\s\S]*result\.routeGroups/);
+  assert.equal(sharedHtml.includes('Array.isArray(result.routes)'), true);
+  assert.equal(sharedHtml.includes('result.routeGroups'), false);
   assert.doesNotMatch(sharedHtml, /Sortable|draggable\s*=\s*true|edit-token|share-open-btn/);
 });

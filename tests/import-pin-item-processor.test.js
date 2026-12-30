@@ -6,12 +6,13 @@ const vm = require('node:vm');
 
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
-function loadProcessor() {
+function loadProcessor(language = 'ja') {
   const start = indexHtml.indexOf('const InputPresetApplyCore = (function(');
   const end = indexHtml.indexOf('    const state = {', start);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const context = {
+    DtpI18n: require('./import-i18n-harness')(language),
     console,
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935' }],
@@ -40,8 +41,8 @@ function item(overrides = {}) {
   };
 }
 
-function harness(overrides = {}) {
-  const api = loadProcessor();
+function harness(overrides = {}, language) {
+  const api = loadProcessor(language);
   assert.ok(api, 'Expected ImportPinItemProcessor');
   const audit = { gas: [], tokens: [], saved: [] };
   const processor = api.create({
@@ -57,6 +58,51 @@ function harness(overrides = {}) {
     ...overrides
   });
   return { processor, audit };
+}
+
+test('CSV and GeoJSON pins never direct users to replace lost history', async () => {
+  for (const errorCode of ['IMPORT_RECEIPT_SHEET_MISSING', 'IMPORT_RECEIPT_CORRUPTED']) {
+    const { processor } = harness({
+      callGAS: async () => ({ ok: false, errorCode, error: 'setupSheet()', retryable: false })
+    });
+    await assert.rejects(processor.processItem(item(), { jobId: 'job', itemId: 'item' }),
+      error => error.code === errorCode && !error.retryable
+        && /入力内容を控え.*管理者.*復元/.test(error.message)
+        && /元々.*のみ.*初期設定/.test(error.message)
+        && !error.message.includes('setupSheet'));
+  }
+});
+
+for (const language of ['en', 'ja']) {
+  test('pin failures use safe message IDs and keep retry decisions in ' + language, async () => {
+    const i18n = require('./import-i18n-harness')(language);
+    for (const [errorCode, retryable, messageId] of [
+      ['IMPORT_RECEIPT_SHEET_MISSING', false, 'import.history.help'],
+      ['IMPORT_RECEIPT_CORRUPTED', false, 'import.history.help'],
+      ['INVALID_IMPORT_PAYLOAD', false, 'import.save.pin'],
+      ['INVALID_IDEMPOTENCY_KEY', false, 'import.save.pin'],
+      ['IDEMPOTENCY_PAYLOAD_CONFLICT', false, 'import.save.pin'],
+      ['IMPORT_ITEM_IN_PROGRESS', true, 'import.save.busy'],
+      ['IMPORT_ITEM_LEASE_LOST', true, 'import.save.retryPin'],
+      ['IMPORT_MAP_ROW_FAILED', true, 'import.save.pinRetry'],
+      ['IMPORT_ITEM_SAVE_FAILED', true, 'import.save.pin'],
+      ['PRIVATE_CODE', false, 'import.save.pin'],
+      ['__proto__', false, 'import.save.pin'],
+      ['constructor', true, 'import.save.pin']
+    ]) {
+      const { processor } = harness({
+        callGAS: async () => ({ ok: false, errorCode, retryable, error: 'PRIVATE_TOKEN', messageId: 'PRIVATE_ID' })
+      }, language);
+      await assert.rejects(processor.processItem(item(), { jobId: 'job', itemId: 'item' }), error => {
+        assert.equal(error.message, i18n.t(messageId), errorCode);
+        assert.equal(error.messageId, messageId);
+        assert.equal(error.retryable, retryable);
+        assert.equal(error.code, ['PRIVATE_CODE', '__proto__', 'constructor'].includes(errorCode)
+          ? 'IMPORT_ITEM_SAVE_FAILED' : errorCode);
+        return true;
+      });
+    }
+  });
 }
 
 test('pin processor sends only the photo-less payload whitelist to saveImportPinItem', async () => {

@@ -23,6 +23,7 @@ function createSheet(rows) {
     },
     getRange(row, column, numRows = 1, numColumns = 1) {
       const range = {
+        getFormulas: () => Array.from({ length: numRows }, () => Array(numColumns).fill('')),
         getValues: () => {
           const values = [];
           for (let r = 0; r < numRows; r += 1) {
@@ -64,10 +65,15 @@ const MAP_INFO_HEADERS = [
   'タイムスタンプ', 'タイトル', '説明', '緯度', '経度', 'ピンの色', 'ファイルID',
   '画像URL', 'ID', '参考URL一覧', '状態', 'タグ', 'イベント時刻', '更新時刻', 'アイコン'
 ];
+const SHARE_HEADERS = ['createdAt', 'label', 'token', 'tags', 'tagMode', 'enabled', 'revokedAt', 'colors', 'routeIds', 'routeTargetsJson'];
 const ROUTE_HEADERS = ['routeId', 'name', 'color', 'routeMode', 'closed', 'startPinId', 'endPinId', 'createdAt', 'updatedAt', 'orderIndex', 'visible', 'showNumbers', 'showLine', 'lineStyle'];
 const ROUTE_PIN_HEADERS = ['routeId', 'pinId', 'pinOrder', 'createdAt', 'updatedAt'];
 const ROUTE_CACHE_HEADERS = ['cacheKey', 'routeId', 'coordsJson', 'provider', 'createdAt', 'expiresAt'];
 const TEST_EDIT_TOKEN = 'test-edit-token';
+
+function pinTargets(...ids) {
+  return JSON.stringify({ v: 1, targets: ids.map(id => ({ type: 'pin-route', id })) });
+}
 
 function pinRow(id, title, color, tags, lat = 35, lng = 139) {
   return ['', title, '', lat, lng, color, '', '', id, '', '', tags, '', '', 'default'];
@@ -75,6 +81,7 @@ function pinRow(id, title, color, tags, lat = 35, lng = 139) {
 
 function loadApi({ shareRows, routeRows = [ROUTE_HEADERS], routePinRows = [ROUTE_PIN_HEADERS], mapRows = [MAP_INFO_HEADERS], routeCacheRows = [ROUTE_CACHE_HEADERS] }) {
   const sheets = {
+    config: require('./legacy-access-fixture').legacyConfig(),
     share_links: createSheet(shareRows),
     routes: createSheet(routeRows),
     route_pins: createSheet(routePinRows),
@@ -85,11 +92,13 @@ function loadApi({ shareRows, routeRows = [ROUTE_HEADERS], routePinRows = [ROUTE
     Logger: { log() {} },
     ScriptApp: { getService: () => ({ getUrl: () => 'https://script.example/exec' }) },
     Utilities: { getUuid: () => 'uuid-token' },
+    LockService: require('./legacy-access-fixture').mutationLocks(),
     CacheService: {
       getScriptCache: () => ({
         get: (key) => (key === `EDIT_TOKEN_${TEST_EDIT_TOKEN}` ? '1' : null)
       })
     },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ({
         getSheetByName: (name) => sheets[name] || null,
@@ -103,8 +112,6 @@ function loadApi({ shareRows, routeRows = [ROUTE_HEADERS], routePinRows = [ROUTE
   const script = `${codeJs}
 globalThis.__shareRouteIdsApi = {
   SHARE_LINKS_HEADERS: SHARE_LINKS_HEADERS,
-  normalizeShareRouteIds_: normalizeShareRouteIds_,
-  serializeShareRouteIds_: serializeShareRouteIds_,
   deserializeShareRouteIds_: deserializeShareRouteIds_,
   ensureShareLinksSheet_: ensureShareLinksSheet_,
   shareRowToLink_: shareRowToLink_,
@@ -159,8 +166,6 @@ test('createShareLink normalizes and saves existing routeIds while list and shar
     ]
   });
 
-  assert.deepEqual(sameRealm(api.normalizeShareRouteIds_([' route-a ', 'missing-route', 'route-a', '', null, 'route-b'])), ['route-a', 'route-b']);
-  assert.equal(api.serializeShareRouteIds_(['route-b', ' route-a ', 'route-b']), 'route-b|route-a');
   assert.deepEqual(sameRealm(api.deserializeShareRouteIds_(' route-b | |route-a|route-b ')), ['route-b', 'route-a']);
 
   const created = api.createShareLink(withEditToken({
@@ -168,7 +173,7 @@ test('createShareLink normalizes and saves existing routeIds while list and shar
     tags: ['alpha'],
     tagMode: 'and',
     colors: ['#E53935'],
-    routeIds: [' route-a ', 'missing-route', 'route-a', 'route-b']
+    routeTargets: [' route-a ', 'route-a', 'route-b'].map(id => ({ type: 'pin-route', id }))
   }));
 
   assert.deepEqual(sameRealm(created.shareLink.routeIds), ['route-a', 'route-b']);
@@ -183,11 +188,11 @@ test('createShareLink normalizes and saves existing routeIds while list and shar
   assert.deepEqual(sameRealm(shared.allowedRouteIds), ['route-a', 'route-b']);
 });
 
-test('getSharedViewData uses selected routeIds only for route groups and keeps matching pins', () => {
+test('getSharedViewData uses typed pin-route targets only for route groups and keeps matching pins', () => {
   const { api } = loadApi({
     shareRows: [
-      ['createdAt', 'label', 'token', 'tags', 'tagMode', 'enabled', 'revokedAt', 'colors', 'routeIds'],
-      ['2026-04-01T00:00:00.000Z', 'Route A only', 'tok-route-a', 'alpha', 'or', true, '', '#e53935', 'route-a|missing-route']
+      SHARE_HEADERS,
+      ['2026-04-01T00:00:00.000Z', 'Route A only', 'tok-route-a', 'alpha', 'or', true, '', '#e53935', 'route-a|missing-route', pinTargets('route-a')]
     ],
     routeRows: [
       ROUTE_HEADERS,
@@ -240,7 +245,7 @@ test('getSharedViewData never exposes spreadsheet literal markers', () => {
   assert.equal(JSON.stringify(shared).includes('dtp-sheet:v1:'), false);
 });
 
-test('getSharedViewData keeps legacy all-route behavior when routeIds is empty', () => {
+test('only explicitly selecting all routes publishes them when an older row has no selection', () => {
   const { api } = loadApi({
     shareRows: [
       ['createdAt', 'label', 'token', 'tags', 'tagMode', 'enabled', 'revokedAt', 'colors', 'routeIds'],
@@ -266,7 +271,18 @@ test('getSharedViewData keeps legacy all-route behavior when routeIds is empty',
     ]
   });
 
-  const shared = api.getSharedViewData('tok-all');
+  const old = api.getSharedViewData('tok-all');
+  assert.equal(old.noRoutes, true);
+  assert.deepEqual(sameRealm(old.routeGroups), []);
+  assert.deepEqual(sameRealm(old.routes), []);
+  const created = api.createShareLink(withEditToken({
+    tags: ['alpha'], colors: ['#e53935'],
+    routeTargets: [{ type: 'pin-route', id: 'route-a' }, { type: 'pin-route', id: 'route-b' }]
+  }));
+  const shared = api.getSharedViewData(created.token);
+  assert.equal(shared.noRoutes, false);
+  assert.deepEqual(sameRealm(shared.allowedRouteIds), ['route-a', 'route-b']);
+  assert.deepEqual(sameRealm(shared.routes.map(route => route.id)), ['route-a', 'route-b']);
 
   assert.equal(shared.ok, true);
   assert.deepEqual(sameRealm(shared.pins.map((pin) => pin.id)), ['p1', 'p2', 'p3', 'p4']);
@@ -298,7 +314,7 @@ test('createShareLink preserves explicit no-route selection and shared view retu
     label: 'No routes',
     tags: ['alpha'],
     colors: ['#e53935'],
-    routeIds: [noRoutes]
+    routeTargets: []
   }));
 
   assert.deepEqual(sameRealm(created.shareLink.routeIds), [noRoutes]);
@@ -319,8 +335,8 @@ test('createShareLink preserves explicit no-route selection and shared view retu
 test('getSharedViewData applies tag and color to pins while selected routes limit route groups only', () => {
   const { api } = loadApi({
     shareRows: [
-      ['createdAt', 'label', 'token', 'tags', 'tagMode', 'enabled', 'revokedAt', 'colors', 'routeIds'],
-      ['2026-04-01T00:00:00.000Z', 'Selected routes', 'tok-selected', 'alpha', 'or', true, '', '#e53935', 'route-a|route-b']
+      SHARE_HEADERS,
+      ['2026-04-01T00:00:00.000Z', 'Selected routes', 'tok-selected', 'alpha', 'or', true, '', '#e53935', 'route-a|route-b', pinTargets('route-a', 'route-b')]
     ],
     routeRows: [
       ROUTE_HEADERS,
@@ -358,8 +374,8 @@ test('getSharedViewData applies tag and color to pins while selected routes limi
 test('getSharedViewData returns ok with empty pins when selected routes have no matching pins', () => {
   const { api } = loadApi({
     shareRows: [
-      ['createdAt', 'label', 'token', 'tags', 'tagMode', 'enabled', 'revokedAt', 'colors', 'routeIds'],
-      ['2026-04-01T00:00:00.000Z', 'No matches', 'tok-empty', 'missing-tag', 'or', true, '', '#e53935', 'route-a']
+      SHARE_HEADERS,
+      ['2026-04-01T00:00:00.000Z', 'No matches', 'tok-empty', 'missing-tag', 'or', true, '', '#e53935', 'route-a', pinTargets('route-a')]
     ],
     routeRows: [
       ROUTE_HEADERS,
@@ -387,8 +403,8 @@ test('getSharedRoadRouteCache_ rejects non-selected routes and uses selected rou
   const routeBCacheKey = 'osrm|road|false|p2:36.00000,140.00000>p3:37.00000,141.00000';
   const { api } = loadApi({
     shareRows: [
-      ['createdAt', 'label', 'token', 'tags', 'tagMode', 'enabled', 'revokedAt', 'colors', 'routeIds'],
-      ['2026-04-01T00:00:00.000Z', 'Route A cache', 'tok-cache', 'alpha', 'or', true, '', '#e53935', 'route-a']
+      SHARE_HEADERS,
+      ['2026-04-01T00:00:00.000Z', 'Route A cache', 'tok-cache', 'alpha', 'or', true, '', '#e53935', 'route-a', pinTargets('route-a')]
     ],
     routeRows: [
       ROUTE_HEADERS,

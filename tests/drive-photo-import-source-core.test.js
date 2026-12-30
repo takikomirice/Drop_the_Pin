@@ -183,23 +183,23 @@ test('folder response is strictly whitelisted and normalizes photo descriptors w
   const { sourceCore } = loadDriveClientModules();
   const response = {
     ok: true,
-    folder: { id: 'folder_AAAAAAAAAA', name: 'Folder', isRoot: false, secret: 'x' },
-    parent: { id: 'root_ABCDEFGHIJKLMNO', name: 'Root', url: 'secret' },
-    folders: [{ id: 'child_AAAAAAAAAAA', name: 'Child', owner: 'secret' }],
+    folder: { id: '', name: '取込Inbox', isRoot: true, secret: 'x' },
+    parent: null,
+    folders: [],
     photos: [descriptor({ arbitrary: 'secret' })],
     ignoredUnsupportedFileCount: 2,
-    counts: { folders: 1, photos: 1, arbitrary: 9 },
+    counts: { folders: 0, photos: 1, arbitrary: 9 },
     arbitrary: 'secret'
   };
   const normalized = sourceCore.validateFolderResponse(response);
   assert.deepEqual(plain(normalized), {
     ok: true,
-    folder: { id: 'folder_AAAAAAAAAA', name: 'Folder', isRoot: false },
-    parent: { id: 'root_ABCDEFGHIJKLMNO', name: 'Root' },
-    folders: [{ id: 'child_AAAAAAAAAAA', name: 'Child' }],
+    folder: { id: '', name: '取込Inbox', isRoot: true },
+    parent: null,
+    folders: [],
     photos: [descriptor()],
     ignoredUnsupportedFileCount: 2,
-    counts: { folders: 1, photos: 1 }
+    counts: { folders: 0, photos: 1 }
   });
   assert.equal(response.arbitrary, 'secret');
 
@@ -217,45 +217,39 @@ test('folder response is strictly whitelisted and normalizes photo descriptors w
   ));
 });
 
-test('folder response rejects duplicate identities and inconsistent root parent topology', () => {
+test('Inbox validation rejects hierarchies, duplicate photos and inconsistent counts', () => {
   const { sourceCore } = loadDriveClientModules();
   const base = {
     ok: true,
-    folder: { id: 'folder_AAAAAAAAAA', name: 'Folder', isRoot: false },
-    parent: { id: 'root_ABCDEFGHIJKLMNO', name: 'Root' },
-    folders: [{ id: 'child_AAAAAAAAAAA', name: 'Child' }],
+    folder: { id: '', name: '取込Inbox', isRoot: true },
+    parent: null,
+    folders: [],
     photos: [descriptor()],
     ignoredUnsupportedFileCount: 0,
-    counts: { folders: 1, photos: 1 }
+    counts: { folders: 0, photos: 1 }
   };
+  const parent = { id: 'root_ABCDEFGHIJKLMNO', name: 'Root' };
+  const child = { id: 'child_AAAAAAAAAAA', name: 'Child' };
   const invalid = [
-    { ...base, folders: [base.folders[0], { ...base.folders[0] }], counts: { folders: 2, photos: 1 } },
-    { ...base, photos: [base.photos[0], { ...base.photos[0] }], counts: { folders: 1, photos: 2 } },
-    { ...base, folders: [{ id: base.photos[0].id, name: 'Collision' }] },
-    { ...base, parent: { id: base.folder.id, name: 'Self' } },
-    { ...base, folders: [{ id: base.folder.id, name: 'Current again' }] },
-    { ...base, folder: { ...base.folder, isRoot: true } },
-    { ...base, parent: null }
+    { ...base, parent },
+    { ...base, folder: { ...child, isRoot: false }, parent },
+    { ...base, folders: [child], counts: { folders: 1, photos: 1 } },
+    { ...base, counts: { folders: 1, photos: 1 } },
+    { ...base, counts: { folders: 0, photos: 2 } },
+    { ...base, photos: [descriptor(), descriptor()], counts: { folders: 0, photos: 2 } },
+    { ...base, folder: { ...base.folder, id: base.photos[0].id } }
   ];
   invalid.forEach((response) => assert.throws(
     () => sourceCore.validateFolderResponse(response),
     (error) => error.code === 'DRIVE_IMPORT_RESPONSE_INVALID'
   ));
-
-  const root = sourceCore.validateFolderResponse({
-    ...base,
-    folder: { id: 'root_ABCDEFGHIJKLMNO', name: 'Root', isRoot: true },
-    parent: null
-  });
-  assert.equal(root.folder.isRoot, true);
-  assert.equal(root.parent, null);
 });
 
 test('folder response bounds raw arrays before reading entries and permits only safe display names', () => {
   const { sourceCore } = loadDriveClientModules();
   let entryReads = 0;
   const oversized = Array.from({ length: 501 }, (_, index) => {
-    const entry = { name: `Folder ${index}` };
+    const entry = descriptor();
     Object.defineProperty(entry, 'id', {
       enumerable: true,
       get() { entryReads += 1; return `folder_${String(index).padStart(12, '0')}`; }
@@ -266,10 +260,10 @@ test('folder response bounds raw arrays before reading entries and permits only 
     ok: true,
     folder: { id: 'root_ABCDEFGHIJKLMNO', name: 'Root', isRoot: true },
     parent: null,
-    folders: oversized,
-    photos: [],
+    folders: [],
+    photos: oversized,
     ignoredUnsupportedFileCount: 0,
-    counts: { folders: 501, photos: 0 }
+    counts: { folders: 0, photos: 501 }
   }), (error) => error.code === 'DRIVE_IMPORT_RESPONSE_INVALID');
   assert.equal(entryReads, 0);
 

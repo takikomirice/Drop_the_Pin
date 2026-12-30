@@ -124,6 +124,7 @@ function loadApi(configRows = [['設定項目', '値', '説明']], options = {})
     sheetOrder.push(sheet);
   });
   const menuItems = [];
+  const logs = [];
   const cache = {};
   const templates = [];
   const htmlFileReads = [];
@@ -153,6 +154,7 @@ function loadApi(configRows = [['設定項目', '値', '説明']], options = {})
   };
   let activeSheet = sheetOrder[0] || null;
   const spreadsheet = {
+    getId: () => 'test-map',
     getSheetByName: (name) => sheetOrder.find((sheet) => sheet.getName() === name) || null,
     getSheets: () => sheetOrder.slice(),
     insertSheet: (name) => {
@@ -200,8 +202,11 @@ function loadApi(configRows = [['設定項目', '値', '説明']], options = {})
     return template;
   }
   const context = {
-    Logger: { log() {} },
-    Utilities: { getUuid: () => '11111111-2222-4333-8444-555555555555' },
+    Logger: { log(...args) { logs.push(args); } },
+    Utilities: {
+      DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
+      computeDigest: (_, value) => [...require('node:crypto').createHash('sha256').update(value).digest()],
+      getUuid: () => '11111111-2222-4333-8444-555555555555' },
     ScriptApp: { getService: () => ({
       getUrl: () => {
         if (options.serviceUrlError) throw new Error('not deployed');
@@ -210,14 +215,16 @@ function loadApi(configRows = [['設定項目', '値', '説明']], options = {})
           : options.serviceUrl;
       }
     }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getUi: () => ui,
       getActiveSpreadsheet: () => spreadsheet
     },
     HtmlService: {
-      createTemplateFromFile: (name) => name === 'index' ? {
+      createTemplateFromFile: (name) => ['index', 'style'].includes(name) ? {
         getRawContent() {
           htmlFileReads.push(name);
+          if (name === 'style') return options.style ?? fs.readFileSync(path.join(root, 'style.html'), 'utf8');
           return options.rawIndexContent === undefined ? indexHtml : options.rawIndexContent;
         }
       } : createTemplateRecord('file', name),
@@ -234,12 +241,18 @@ function loadApi(configRows = [['設定項目', '値', '説明']], options = {})
     },
     CacheService: {
       getScriptCache: () => ({
+        get: key => cache[key]?.value ?? null,
         put: (key, value, ttl) => {
+          if (options.cacheUnavailable) throw new Error('private cache failure ' + key);
           cache[key] = { value, ttl };
         }
       })
     }
   };
+  if (options.language) {
+    context.PropertiesService.getUserProperties = () => ({ getProperty: () => options.language });
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'Ja.js'), 'utf8'), context);
+  }
   vm.runInNewContext(`${codeJs}
 globalThis.__editKeyApi = {
   EDIT_KEY_CONFIG_KEY: EDIT_KEY_CONFIG_KEY,
@@ -250,7 +263,6 @@ globalThis.__editKeyApi = {
   normalizeWebAppUrl_: normalizeWebAppUrl_,
   ensureEditUrlConfig_: ensureEditUrlConfig_,
   refreshEditUrlConfig_: refreshEditUrlConfig_,
-  buildEditUrl_: buildEditUrl_,
   buildSharedViewUrl_: buildSharedViewUrl_,
   onOpen: onOpen,
   doGet: doGet,
@@ -265,6 +277,7 @@ globalThis.__editKeyApi = {
     sheets,
     sheetOrder,
     menuItems,
+    logs,
     cache,
     templates,
     htmlFileReads,
@@ -300,24 +313,47 @@ test('edit key config constants and URL normalizer are present', () => {
 });
 
 test('setupSheet creates one EDIT_URL row while preserving an existing edit key', () => {
-  let loaded = loadApi();
+  let loaded = loadApi(undefined, { alertResult: 'YES' });
 
   loaded.api.setupSheet();
   assert.match(rowByKey(loaded.sheets.config, 'EDIT_KEY')[1], /^ed_[A-Za-z0-9]+$/);
   assert.equal(rowByKey(loaded.sheets.config, 'WEB_APP_URL')[1], '');
   assert.equal(rowsByKey(loaded.sheets.config, 'EDIT_URL').length, 1);
-  assert.equal(rowByKey(loaded.sheets.config, 'EDIT_URL')[2], '編集用WebアプリURL。知っている人は編集できるため、共有範囲に注意してください。');
+  assert.equal(rowByKey(loaded.sheets.config, 'EDIT_URL')[2], 'Anyone with this URL can edit the map. Share it only with trusted editors.');
 
   loaded = loadApi([
     ['設定項目', '値', '説明'],
     ['EDIT_KEY', 'existing-key', '既存説明']
-  ]);
+  ], { alertResult: 'YES' });
   loaded.api.setupSheet();
   assert.equal(rowByKey(loaded.sheets.config, 'EDIT_KEY')[1], 'existing-key');
   assert.equal(rowByKey(loaded.sheets.config, 'WEB_APP_URL')[1], '');
   assert.equal(rowsByKey(loaded.sheets.config, 'EDIT_URL').length, 1);
   loaded.api.setupSheet();
   assert.equal(rowsByKey(loaded.sheets.config, 'EDIT_URL').length, 1);
+});
+
+test('setup uses the sheet preference, keeps fixed English keys and does not translate existing descriptions', () => {
+  for (const language of ['en', 'ja']) {
+    const loaded = loadApi([], { language });
+    const ja = language === 'ja';
+    loaded.api.setupSheet(ja ? 'en' : 'ja');
+    assert.deepEqual(loaded.sheets.config.rows[0], ['key', 'value', 'description']);
+    assert.equal(loaded.sheets.map_info.rows[0][0], 'timestamp');
+    assert.equal(loaded.ui.alerts.at(-1)[0], ja ? '初期設定完了' : 'Initial setup complete');
+    assert.match(loaded.ui.alerts.at(-1)[1], /IMAGE_DRIVE_URL.*RENAME_FILE_WITH_TITLE/s);
+    const row = rowByKey(loaded.sheets.config, 'EDIT_URL');
+    assert.match(row[2], ja ? /共有範囲/ : /trusted editors/);
+    row[2] = '';
+    loaded.api.setupSheet();
+    assert.equal(row[2], '');
+  }
+});
+
+test('generated GAS has no separate throwing edit URL builder', () => {
+  const gas = {};
+  vm.runInNewContext(codeJs, gas);
+  assert.equal('buildEditUrl_' in gas, false);
 });
 
 test('app URLs use configured WEB_APP_URL and fall back to ScriptApp URL', () => {
@@ -328,7 +364,7 @@ test('app URLs use configured WEB_APP_URL and fall back to ScriptApp URL', () =>
   ]);
 
   assert.equal(
-    loaded.api.buildEditUrl_(),
+    loaded.api.refreshEditUrlConfig_().url,
     'https://script.google.com/a/macros/e.osakamanabi.jp/s/xxxxx/exec?mode=edit&editKey=class-edit-key'
   );
   assert.equal(
@@ -348,7 +384,7 @@ test('app URLs use configured WEB_APP_URL and fall back to ScriptApp URL', () =>
   ]);
 
   assert.equal(
-    loaded.api.buildEditUrl_(),
+    loaded.api.refreshEditUrlConfig_().url,
     'https://script.google.com/macros/s/deploy/exec?mode=edit&editKey=class-edit-key'
   );
   assert.equal(
@@ -387,7 +423,7 @@ test('setupSheet clears EDIT_URL without failing when the service URL is unavail
     ['EDIT_KEY', 'class-edit-key', ''],
     ['WEB_APP_URL', '', ''],
     ['EDIT_URL', 'old-url', '']
-  ], { serviceUrlError: true });
+  ], { serviceUrlError: true, alertResult: 'YES' });
 
   assert.doesNotThrow(() => loaded.api.setupSheet());
   assert.equal(rowByKey(loaded.sheets.config, 'EDIT_URL')[1], '');
@@ -398,15 +434,18 @@ test('spreadsheet menu exposes edit URL operations', () => {
 
   api.onOpen();
 
-  assert.deepEqual(menuItems.map((item) => item.label), [
-    '初期設定',
-    '編集URLを更新・開く',
-    '編集キーを再生成'
+  assert.deepEqual(menuItems, [
+    { label: 'Initial setup', functionName: 'setupSheet' },
+    { label: 'Refresh and open edit URL', functionName: 'refreshAndOpenEditUrl' },
+    { label: 'Regenerate edit key', functionName: 'regenerateEditKeyFromMenu' },
+    { label: 'Update sheet notes', functionName: 'updateSheetNotes_' },
+    { label: 'Review pin migration', functionName: 'migratePinSchema_' }
   ]);
 });
 
 test('setupSheet puts config first without disturbing existing data or other sheet order', () => {
   const loaded = loadApi([], {
+    alertResult: 'YES',
     initialSheets: [
       { name: 'notes', rows: [['keep-notes']] },
       { name: 'config', rows: [
@@ -443,6 +482,17 @@ test('setupSheet puts config first without disturbing existing data or other she
   ]);
 });
 
+test('setup keeps an empty map_info separate from the new config even when it is the only sheet', () => {
+  const loaded = loadApi([], { initialSheets: [{ name: 'map_info', rows: [] }] });
+  loaded.api.setupSheet();
+  const [config, map] = loaded.sheetOrder;
+  assert.equal(config.getName(), 'config');
+  assert.equal(config.rows[0].length, 3);
+  assert.equal(map.getName(), 'map_info');
+  assert.equal(map.rows[0][0], 'timestamp');
+  assert.equal(map.rows[0][15], 'audioId');
+});
+
 test('setupSheet safely renames a sole blank initial sheet to config before creating map_info', () => {
   const loaded = loadApi([], {
     initialSheets: [{ name: 'シート1', rows: [] }]
@@ -452,7 +502,7 @@ test('setupSheet safely renames a sole blank initial sheet to config before crea
   assert.equal(loaded.sheetOrder[0].getName(), 'config');
   assert.equal(loaded.sheetOrder.filter((sheet) => sheet.getName() === 'config').length, 1);
   assert.equal(loaded.sheetOrder[1].getName(), 'map_info');
-  assert.deepEqual(loaded.sheetOrder[0].rows[0].slice(0, 3), ['設定項目', '値', '説明']);
+  assert.deepEqual(loaded.sheetOrder[0].rows[0].slice(0, 3), ['key', 'value', 'description']);
 });
 
 test('menu edit URL operation and its compatibility wrapper select EDIT_URL without a modal', () => {
@@ -462,15 +512,35 @@ test('menu edit URL operation and its compatibility wrapper select EDIT_URL with
     ['WEB_APP_URL', 'https://script.google.com/macros/s/deploy/exec', '']
   ]);
 
-  loaded.api.refreshAndOpenEditUrl();
+  loaded.api.onOpen();
+  loaded.api[loaded.menuItems[1].functionName]();
   const editUrlRow = loaded.sheets.config.rows.findIndex((row) => row[0] === 'EDIT_URL') + 1;
+  assert.equal(rowByKey(loaded.sheets.config, 'EDIT_URL')[1],
+    'https://script.google.com/macros/s/deploy/exec?mode=edit&editKey=class-edit-key');
   assert.equal(loaded.sheets.config.activated, true);
-  assert.deepEqual(loaded.sheets.config.activatedRanges.at(-1), [editUrlRow, 2]);
+  assert.deepEqual(loaded.sheets.config.activatedRanges, [[editUrlRow, 2]]);
   assert.equal(loaded.ui.alerts.length, 0);
 
   loaded.api.showEditUrlDialog();
-  assert.deepEqual(loaded.sheets.config.activatedRanges.at(-1), [editUrlRow, 2]);
+  assert.deepEqual(loaded.sheets.config.activatedRanges, [[editUrlRow, 2], [editUrlRow, 2]]);
+  assert.deepEqual(loaded.logs, []);
   assert.equal(codeJs.includes('showModalDialog'), false);
+});
+
+test('menu clears a stale EDIT_URL and reports an unavailable service without exposing secrets', () => {
+  const loaded = loadApi([
+    ['設定項目', '値', '説明'],
+    ['EDIT_KEY', 'class-edit-key', ''],
+    ['WEB_APP_URL', '', ''],
+    ['EDIT_URL', 'https://example.invalid/?editKey=stale-key', '']
+  ], { serviceUrlError: true });
+
+  loaded.api.refreshAndOpenEditUrl();
+  assert.equal(rowByKey(loaded.sheets.config, 'EDIT_URL')[1], '');
+  assert.deepEqual(loaded.sheets.config.activatedRanges, [[4, 2]]);
+  assert.equal(loaded.ui.alerts.length, 1);
+  assert.doesNotMatch(JSON.stringify(loaded.ui.alerts), /class-edit-key|stale-key|https:/);
+  assert.deepEqual(loaded.logs, []);
 });
 
 test('prompting for WEB_APP_URL and regenerating EDIT_KEY refresh EDIT_URL without retaining an old URL', () => {
@@ -503,11 +573,10 @@ test('index doGet strips the raw vendor prefix before creating and assigning the
 
   loaded.api.doGet({ parameter: {
     mode: 'edit',
-    editKey: 'class-edit-key',
-    token: 'share-token'
+    editKey: 'class-edit-key'
   } });
 
-  assert.deepEqual(loaded.htmlFileReads, ['index']);
+  assert.deepEqual(loaded.htmlFileReads, ['index', 'style']);
   assert.equal(loaded.templates[0].kind, 'source');
   assert.equal(loaded.templateSources.length, 1);
   assert.match(loaded.templateSources[0], /^\s*<!DOCTYPE html>/);
@@ -519,7 +588,7 @@ test('index doGet strips the raw vendor prefix before creating and assigning the
   assert.equal(loaded.templateSources[0].includes('&lt;?'), false);
   assert.ok(loaded.templateSources[0].includes('data-dtp-audio-editor-boundary="start"'));
   assert.equal(loaded.templates[0].execUrl, 'https://script.google.com/macros/s/deploy/exec');
-  assert.equal(loaded.templates[0].token, 'share-token');
+  assert.equal(loaded.templates[0].token, '');
   assert.match(loaded.templates[0].editToken, /^edt_[A-Za-z0-9]+$/);
 });
 
@@ -532,7 +601,7 @@ test('shared doGet keeps createTemplateFromFile and never reads raw index', () =
 
   loaded.api.doGet({ parameter: { view: 'shared', token: 'share-token' } });
 
-  assert.deepEqual(loaded.htmlFileReads, []);
+  assert.deepEqual(loaded.htmlFileReads, ['style']);
   assert.deepEqual(loaded.templateSources, []);
   assert.equal(loaded.templates[0].kind, 'file');
   assert.equal(loaded.templates[0].name, 'shared');
@@ -561,6 +630,47 @@ test('index doGet fails closed before template creation for malformed vendor reg
     assert.deepEqual(loaded.templateSources, []);
     assert.deepEqual(loaded.templates, []);
   });
+});
+
+test('doGet issues a temporary viewer audio token only for ordinary viewing', () => {
+  const loaded = loadApi([['Key', 'Value', 'Description'], ['EDIT_KEY', 'class-edit-key', '']]);
+  loaded.api.doGet({ parameter: { viewerAudioToken: 'untrusted' } });
+  const view = loaded.templates[0];
+  assert.equal(view.editToken, '');
+  assert.match(view.viewerAudioToken, /^vau_[a-f0-9]{32}$/i);
+  const entries = Object.entries(loaded.cache);
+  assert.equal(entries.length, 4);
+  assert.equal(loaded.cache['journey-current'].value, view.journeyToken);
+  assert.equal(loaded.cache['journey-' + view.journeyToken].ttl, 21600);
+  assert.notEqual(view.journeyToken, view.viewerAudioToken);
+  const current = loaded.cache.VIEWER_AUDIO_CURRENT;
+  assert.equal(current.value, view.viewerAudioToken);
+  assert.equal(current.ttl, 1800);
+  const [key, { ttl }] = entries.find(([key]) => key.startsWith('VIEWER_AUDIO_TOKEN_'));
+  assert.equal(key, 'VIEWER_AUDIO_TOKEN_' + view.viewerAudioToken);
+  assert.ok(ttl > 0 && ttl <= 21600);
+  assert.ok(!view.execUrl.includes(view.viewerAudioToken));
+  assert.ok(!JSON.stringify(loaded.logs).includes(view.viewerAudioToken));
+
+  for (const parameter of [
+    { view: 'shared', token: 'share-token' },
+    { view: 'shared', mode: 'edit', editKey: 'class-edit-key' },
+    { mode: 'edit', editKey: 'wrong' },
+    { mode: 'edit', editKey: 'class-edit-key' }
+  ]) {
+    const other = loadApi([['Key', 'Value', 'Description'], ['EDIT_KEY', 'class-edit-key', '']]);
+    other.api.doGet({ parameter });
+    assert.equal(other.templates[0].viewerAudioToken, '');
+    assert.equal(Object.keys(other.cache).length, other.templates[0].editToken ? 1 : 0);
+  }
+});
+
+test('viewer audio cache failure leaves the map available without credentials', () => {
+  const loaded = loadApi(undefined, { cacheUnavailable: true });
+  loaded.api.doGet({ parameter: {} });
+  assert.equal(loaded.templates[0].viewerAudioToken, '');
+  assert.equal(loaded.templates[0].editToken, '');
+  assert.doesNotMatch(JSON.stringify(loaded.logs), /private cache|vau_/);
 });
 
 test('doGet issues edit tokens only for matching edit mode and key', () => {
@@ -605,4 +715,118 @@ test('EDIT_URL is not used for authorization or logged by the refresh helper', (
 
 test('index receives the edit token template value', () => {
   assert.ok(indexHtml.includes('window.__EDIT_TOKEN__ = <?!= JSON.stringify(editToken || \'\') ?>;'));
+});
+
+test('doGet passes only the fixed raw style as a value, never as template source', () => {
+  const style = '<style>/* <?!= token ?> $& $$ $1 */</style>';
+  for (const view of ['shared', 'index']) {
+    const loaded = loadApi(undefined, { style });
+    loaded.api.doGet({ parameter: { view, style: 'other', commonStyle: 'other', file: 'other' } });
+    assert.deepEqual(loaded.htmlFileReads, view === 'shared' ? ['style'] : ['index', 'style']);
+    assert.equal(loaded.templates.length, 1);
+    assert.equal(loaded.templates[0].commonStyle, style);
+    assert.ok(!loaded.templateSources.some(source => source.includes(style)));
+  }
+});
+
+const { fixture, membersFixture, other } = require('./access-harness');
+
+test('legacy cache requires an explicit intact legacy config and no member artifacts', () => {
+  for (const change of [
+    f => f.sheets.delete('config'),
+    f => f.sheets.get('config').rows.pop(),
+    f => f.sheets.get('config').rows.push(['EDIT_KEY', 'key']),
+    f => f.sheets.get('config').rows.push(['DTP_ACCESS_V1', '']),
+    f => f.entries.set('DTP_ACCESS_V1', 'broken'),
+    f => f.sheets.set('members', {}),
+    f => f.api.bindContainer_()
+  ]) {
+    const f = fixture();
+    const url = { mode: 'edit', editKey: 'key' };
+    const old = { __editToken: 'old' };
+    f.cache.set('EDIT_TOKEN_old', '1');
+    f.api.assertEditToken_(old);
+    assert.throws(() => f.api.requireAction_('members.manage', old), /EDIT_ACCESS_DENIED/);
+    const fresh = { __editToken: f.api.issueEditTokenFromRequest_(url) };
+    assert.ok(fresh.__editToken);
+    f.api.assertEditToken_(fresh);
+    change(f);
+    assert.equal(f.api.issueEditTokenFromRequest_(url), '');
+    for (const payload of [old, fresh]) assert.throws(() => f.api.assertEditToken_(payload), /EDIT_ACCESS_DENIED/);
+  }
+});
+
+test('deleting either access marker, losing binding or migrating cannot restore a legacy URL', () => {
+  for (const change of [
+    f => f.entries.delete(f.marker[0]),
+    f => f.sheets.get('config').rows.pop(),
+    f => f.entries.clear(),
+    f => { f.marker[1] = f.marker[1].replace('members', 'migrating'); f.entries.set(f.marker[0], f.marker[1]); }
+  ]) {
+    const f = membersFixture();
+    f.cache.set('EDIT_TOKEN_old', '1');
+    const url = { mode: 'edit', editKey: 'key' };
+    assert.equal(f.api.issueEditTokenFromRequest_(url), '');
+    assert.throws(() => f.api.assertEditToken_({ __editToken: 'old' }), /EDIT_ACCESS_DENIED/);
+    change(f);
+    assert.equal(f.api.issueEditTokenFromRequest_(url), '');
+    assert.equal(f.api.issueEditTokenFromRequest_({}), '');
+    assert.throws(() => f.api.assertEditToken_({ __editToken: 'old' }), /EDIT_ACCESS_DENIED/);
+  }
+});
+
+test('member and legacy edit pages retain default frame protection, viewers and shares allow embedding', () => {
+  for (const parameter of [{}, { view: 'shared', token: 'synthetic' }, { view: 'share' }, { token: 'synthetic' }]) {
+    const f = membersFixture();
+    f.api.doGet({ parameter });
+    const editing = Object.keys(parameter).length === 0;
+    assert.equal(!!f.template.editToken, editing);
+    assert.equal(f.calls.frame, editing ? undefined : 'ALLOWALL');
+    if (!editing) assert.ok(![...f.cache.keys()].some(key => key.startsWith('EDIT_TOKEN_')));
+    assert.doesNotMatch(JSON.stringify([f.template, f.calls.logs]), /@|memberId|groupId|installerHash|root_media_1234567890/);
+  }
+  const f = membersFixture(other);
+  f.state.active = '';
+  f.api.doGet({ parameter: { role: 'owner' } });
+  assert.equal(f.calls.frame, 'ALLOWALL');
+  assert.equal(f.template.editToken, '');
+  const legacy = fixture();
+  legacy.api.doGet({ parameter: { mode: 'edit', editKey: 'key' } });
+  assert.ok(legacy.template.editToken);
+  assert.equal(legacy.calls.frame, undefined);
+});
+
+test('legacy menu operations cannot modify a bound map even with a forged owner payload', () => {
+  const { api, sheets } = membersFixture(other);
+  const before = JSON.stringify(sheets.get('config').rows);
+  for (const name of ['setupSheet', 'promptWebAppUrl', 'refreshAndOpenEditUrl', 'showEditUrlDialog', 'regenerateEditKeyFromMenu']) {
+    assert.throws(() => api[name]({ role: 'owner' }), /Could not complete this operation/);
+  }
+  assert.equal(JSON.stringify(sheets.get('config').rows), before);
+});
+
+test('legacy settings and freshly issued sessions are tied to the current key and book', () => {
+  const f = fixture();
+  const request = { mode: 'edit', editKey: 'key' };
+  const payload = { __editToken: f.api.issueEditTokenFromRequest_(request), renameFileWithTitle: true };
+  assert.ok(f.api.getAppSettings(payload).rootFolderId);
+  assert.equal(f.api.updateAppSettings(payload).renameFileWithTitle, true);
+  f.sheets.get('config').rows.find(row => row[0] === 'EDIT_KEY')[1] = 'rotated';
+  assert.throws(() => f.api.assertEditToken_(payload), /EDIT_ACCESS_DENIED/);
+  const next = { __editToken: f.api.issueEditTokenFromRequest_({ ...request, editKey: 'rotated' }) };
+  f.api.assertEditToken_(next);
+  f.book.getId = () => 'different';
+  assert.throws(() => f.api.assertEditToken_(next), /EDIT_ACCESS_DENIED/);
+});
+
+test('legacy confirmation dialogs cannot commit key changes after a mode transition', () => {
+  const f = fixture();
+  const sheet = f.sheets.get('config');
+  const key = sheet.rows.find(row => row[0] === 'EDIT_KEY');
+  f.api.SpreadsheetApp.getUi = () => ({
+    Button: { YES: 'YES' }, ButtonSet: { YES_NO: 'YES_NO' },
+    alert() { f.entries.set('DTP_ACCESS_V1', 'migrating'); return 'YES'; }
+  });
+  assert.throws(() => f.api.regenerateEditKeyFromMenu());
+  assert.equal(key[1], 'key');
 });

@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
 const {
   makeHarness, audioPayload, validMp3Bytes, pinRow, MAP_HEADERS, RECEIPT_HEADERS
 } = require('./audio-storage-harness');
@@ -67,9 +68,65 @@ test('common player block is byte-identical and appears once in edit and shared 
   assert.equal(count(sharedHtml, '<audio id="pin-audio-runtime"'), 1);
   assert.match(indexPlayer, /<audio\s+id="pin-audio-runtime"[^>]*\bcontrols\b/);
   assert.match(indexPlayer, /<audio\s+id="pin-audio-runtime"[^>]*\bcontrolsList="nodownload"/);
+  assert.match(indexPlayer, /<audio\s+id="pin-audio-runtime"[^>]*\bdata-i18n-aria-label="common.audio.pin" aria-label="Pin audio"/);
+  assert.equal(require('./shared-i18n-harness')().t('common.audio.pin'), 'ピンの音声');
   assert.equal(indexPlayer.includes('pin-audio-player-toggle'), false);
   assert.equal(indexPlayer.includes('data-dtp-audio-editor-boundary'), false);
 });
+
+for (const [page, factory, method, credentials] of [
+  [indexHtml, 'createPinAudioPlayerController', 'getPinAudioData', { __editToken: 'edit' }],
+  [indexHtml, 'createPinAudioPlayerController', 'getViewerPinAudioData', { viewerAudioToken: 'viewer' }],
+  [sharedHtml, 'createSharedPinAudioPlayerController', 'getSharedPinAudioData', { shareToken: 'share' }]
+]) {
+  test(`${method} retry button retries once and plays on the same element`, async () => {
+    const fragment = playerHtml(page);
+    assert.equal(count(fragment, 'id="pin-audio-player-retry"'), 1);
+    const retry = new EventTarget();
+    const played = [];
+    const audio = Object.assign(new EventTarget(), {
+      pause() {}, load() {}, removeAttribute() {},
+      play() { played.push(this.src); return Promise.resolve(); }
+    });
+    const elements = {
+      'pin-audio-player': { setAttribute() {} },
+      'pin-audio-player-status': { dataset: {} },
+      'pin-audio-player-retry': retry,
+      'pin-audio-runtime': audio
+    };
+    const calls = [];
+    const context = { DtpI18n: require('./shared-i18n-harness')('edit'),
+      document: { getElementById: id => elements[id] },
+      hasEditToken: !!credentials.__editToken, viewerAudioToken: 'viewer',
+      state: { token: 'share' }, withEditToken: data => ({ ...data, __editToken: 'edit' }),
+      Blob, URL, atob,
+      withGAS(name, payload) {
+        calls.push([name, plain(payload)]);
+        if (calls.length === 1) return Promise.reject(new Error('offline'));
+        return Promise.resolve({
+          ok: true, mimeType: 'audio/mpeg', byteLength: 1024,
+          base64: Buffer.from(validMp3Bytes(1024)).toString('base64')
+        });
+      }
+    };
+    context.window = context;
+    const script = fragment.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const controller = vm.runInNewContext(`${script}\n${functionSource(page, factory)}\n${factory}()`, context);
+    try {
+      await controller.playOnRequest('pin-a');
+      assert.equal(retry.hidden, false);
+      assert.deepEqual(played, []);
+      retry.dispatchEvent(new Event('click'));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(calls, Array(2).fill([method, { ...credentials, pinId: 'pin-a' }]));
+      assert.equal(retry.hidden, true);
+      assert.match(audio.src, /^blob:/);
+      assert.deepEqual(played, [audio.src]);
+    } finally {
+      controller.destroy();
+    }
+  });
+}
 
 test('authenticated edit playback returns only bounded MP3 bytes and no Drive metadata', () => {
   const harness = makeHarness();
@@ -104,7 +161,7 @@ test('edit playback authenticates and rejects invalid pins or malformed managed 
   assert.equal(typeof denied.api.getPinAudioData, 'function');
   assert.throws(
     () => denied.api.getPinAudioData({ __editToken: 'invalid', pinId: 'pin-existing-0001' }),
-    /編集/
+    /EDIT_ACCESS_DENIED/
   );
 
   const invalidId = makeHarness();
@@ -133,16 +190,17 @@ test('edit playback authenticates and rejects invalid pins or malformed managed 
   );
 });
 
-test('edit detail alone starts playback fetch and always closes or destroys the controller', () => {
+test('index detail prepares audio without autoplay and always closes or destroys the controller', () => {
   assert.match(indexHtml, /AudioPinPlayer\.create\s*\(/);
   assert.match(indexHtml, /getPinAudioData[\s\S]*?withEditToken\s*\(\s*\{\s*pinId:/);
   const openSource = functionSource(indexHtml, 'openPinDetail');
   const closeSource = functionSource(indexHtml, 'closePinDetail');
   assert.match(
     openSource,
-    /hasEditToken\s*&&\s*pin\.hasAudio[\s\S]*?pinAudioPlayer\.open\s*\(\s*pin\.id\s*\)/
+    /if\s*\(pin\.hasAudio && canPlayPinAudio\)\s*\{\s*pinAudioPlayer\.open\s*\(\s*pin\.id\s*\)/
   );
   assert.doesNotMatch(openSource, /canEdit\(\)\s*&&\s*pin\.hasAudio/);
+  assert.doesNotMatch(openSource, /pinAudioPlayer\.playOnRequest\s*\(/);
   assert.ok(
     openSource.indexOf("openOverlay('pin-detail-overlay')") < openSource.indexOf('pinAudioPlayer.open'),
     'audio fetch starts only after detail is opened'

@@ -2,11 +2,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { indexLanguage } = require('./index-language');
 const vm = require('node:vm');
 
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const sharedHtml = fs.readFileSync(path.join(__dirname, '..', 'shared.html'), 'utf8');
-const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(__dirname, '..', 'docs/guide.ja.md'), 'utf8');
 
 function deferred() {
   let resolve;
@@ -23,7 +24,9 @@ function loadModule() {
   const end = indexHtml.indexOf('\n    const state = {', start);
   assert.notEqual(start, -1, 'Expected CsvInterchangeUI');
   assert.notEqual(end, -1, 'Expected state after CsvInterchangeUI');
-  const context = { Date, Promise, Blob, setTimeout };
+  const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'), Date, Promise, Blob, setTimeout
+  };
   vm.createContext(context);
   vm.runInContext(
     `${indexHtml.slice(start, end)}\nglobalThis.__csvUi = CsvInterchangeUI;`,
@@ -122,11 +125,17 @@ test('settings contains edit-only CSV controls and shared view exposes none', ()
     assert.doesNotMatch(sharedHtml, new RegExp(`id=["']${id}["']`));
   });
   assert.match(indexHtml, /csv-file-input[^>]+accept=["'][^"']*\.csv[^"']*text\/csv/i);
-  const referenceButton = indexHtml.match(/<button\b[^>]*id=["']csv-reference-button["'][^>]*>[\s\S]*?<\/button>/i);
-  assert.ok(referenceButton);
-  assert.match(referenceButton[0], /title=["']色・アイコン対応表をダウンロード["']/);
-  assert.match(referenceButton[0], /aria-label=["']色・アイコン対応表をダウンロード["']/);
-  assert.match(referenceButton[0], /class=["'][^"']*ghost-btn[^"']*["']/);
+  for (const [language, title, label] of [
+    ['ja', '色・アイコン対応表をダウンロード', '色・アイコン対応表'],
+    ['en', 'Download color and icon reference', 'Color and icon reference']
+  ]) {
+    const html = indexLanguage(language).markup(indexHtml);
+    const button = html.match(/<button\b[^>]*id="csv-reference-button"[^>]*>[\s\S]*?<\/button>/i)[0];
+    assert.ok(button.includes(' title="' + title + '"'));
+    assert.ok(button.includes(' aria-label="' + title + '"'));
+    assert.ok(button.includes('<span class="action-label">' + label + '</span>'));
+    assert.match(button, /class=["'][^"']*ghost-btn[^"']*["']/);
+  }
 });
 
 test('export snapshots every pin into a CSV Blob, names it, clicks once, and revokes the URL', () => {
@@ -186,9 +195,29 @@ test('reference download failure releases busy state and cleans up exactly once'
 
 test('production busy renderer disables and labels the reference download button', () => {
   const body = sourceFunction(indexHtml, 'renderCsvInterchangeBusy');
-  assert.match(body, /csv-reference-button/);
-  assert.match(body, /referenceDownloading/);
-  assert.match(body, /対応表作成中\.\.\./);
+  for (const [language, busy, idle] of [
+    ['ja', '対応表作成中...', '色・アイコン対応表'],
+    ['en', 'Creating reference...', 'Color and icon reference']
+  ]) {
+    const label = {};
+    const button = { querySelector: selector => selector === '.action-label' ? label : null };
+    const elements = { 'csv-reference-button': button };
+    const csvInterchange = { referenceDownloading: true };
+    const context = {
+      state: { csvInterchange },
+      document: { getElementById(id) { return elements[id] ??= {}; } },
+      canManageMap: () => true, canEdit: () => true, isGeoJsonImportBusy: () => false,
+      isTrackImportBusy: () => false, isMultiPhotoImportBusyState: () => false
+    };
+    indexLanguage(language).vm.runInNewContext(sourceFunction(indexHtml, 'setActionButtonLabel') + '\n' + body, context);
+    context.renderCsvInterchangeBusy(false);
+    assert.equal(button.disabled, true);
+    assert.equal(label.textContent, busy);
+    csvInterchange.referenceDownloading = false;
+    context.renderCsvInterchangeBusy(false);
+    assert.equal(button.disabled, false);
+    assert.equal(label.textContent, idle);
+  }
   assert.match(indexHtml, /csv-reference-button[^\n]+addEventListener\('click'/);
 });
 
@@ -359,11 +388,11 @@ test('read and parse failures are sanitized without retaining File or CSV text',
 
 test('production CSV preview uses the pin processor and production flow with bounded settings', () => {
   assert.match(indexHtml, /function openCsvImportPreview\(job\)/);
-  assert.match(indexHtml, /title:\s*'CSV取込を確認'/);
-  assert.match(indexHtml, /sourceLabel:\s*'CSV '\s*\+\s*job\.items\.length\s*\+\s*'件'/);
+  assert.match(indexHtml, /get title\(\) \{ return DtpI18n\.t\('import\.preview\.csv'/);
+  assert.match(indexHtml, /get sourceLabel\(\) \{ return DtpI18n\.t\('import\.preview\.csvCount'.*job\.items\.length/);
   assert.match(indexHtml, /closePolicy:\s*'discard-only'/);
-  assert.match(indexHtml, /timeFieldLabel:\s*'イベント時刻'/);
-  assert.match(indexHtml, /completionItemLabel:\s*'ピン'/);
+  assert.match(indexHtml, /get timeFieldLabel\(\) \{ return DtpI18n\.t\('import\.preview\.event'/);
+  assert.match(indexHtml, /completionKind:\s*'pin'/);
   assert.match(indexHtml, /ImportPinItemProcessor\.create\([\s\S]*?callGAS:\s*withGAS/);
   assert.match(indexHtml, /ImportFlowController\.create\([\s\S]*?concurrency:\s*2/);
   assert.match(indexHtml, /validateJob:\s*ImportPinDraftValidator\.validateJob/);
@@ -447,7 +476,7 @@ test('CSV import refuses a conflicting production workflow before File.text', as
   assert.match(blocked.audit.errors.at(-1), /別のインポート|進行中/);
 });
 
-test('README summarizes CSV limits, export exclusions, and manual verification status', () => {
+test('Japanese guide summarizes CSV limits, export exclusions, and manual verification status', () => {
   assert.match(readme, /CSVピン[^\n]*2MB[^\n]*20データ行/);
   assert.match(readme, /CSV／GeoJSON Pointのエクスポートには写真[^\n]*Drive ID[^\n]*ルート[^\n]*含めません/);
   assert.match(readme, /CSV／GeoJSON Pointの1件／20件取込[^\n]*上限超過[^\n]*不正項目削除[^\n]*エクスポート/);

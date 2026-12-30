@@ -4,6 +4,9 @@ const path = require('node:path');
 const test = require('node:test');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const { indexLanguage } = require('./index-language');
+const ja = indexLanguage('ja').markup(indexHtml);
+const en = indexLanguage('en').markup(indexHtml);
 
 function functionSource(name) {
   const start = indexHtml.indexOf(`function ${name}(`);
@@ -21,8 +24,10 @@ function functionSource(name) {
 test('route add button exposes a two-choice menu with synchronized accessibility state', () => {
   assert.match(indexHtml, /id="route-add-btn"[^>]*aria-haspopup="menu"[^>]*aria-controls="route-add-menu"[^>]*aria-expanded="false"/);
   assert.match(indexHtml, /id="route-add-menu"[^>]*role="menu"/);
-  assert.match(indexHtml, /id="route-add-pin-item"[^>]*role="menuitem"[^>]*>[^<]*ピンからルートを作成/);
-  assert.match(indexHtml, /id="route-add-file-item"[^>]*role="menuitem"[^>]*>[^<]*GPX \/ GeoJSONからルートを作成/);
+  assert.match(ja, /id="route-add-pin-item"[^>]*role="menuitem"[^>]*>ピンからルートを作成<\/button>/);
+  assert.match(ja, /id="route-add-file-item"[^>]*role="menuitem"[^>]*>GPX \/ GeoJSONからルートを作成<\/button>/);
+  assert.match(en, /id="route-add-pin-item"[^>]*role="menuitem"[^>]*>Create a route from pins<\/button>/);
+  assert.match(en, /id="route-add-file-item"[^>]*role="menuitem"[^>]*>Create a route from GPX \/ GeoJSON<\/button>/);
   const setter = functionSource('setRouteAddMenuOpen');
   assert.match(setter, /aria-expanded/);
   assert.match(setter, /menu\.hidden/);
@@ -36,14 +41,17 @@ test('pin route choice closes the menu and reuses the existing route-name overla
   assert.match(source, /closeRouteAddMenu/);
   assert.match(source, /createRouteGroup\(\)/);
   assert.match(functionSource('openRouteNameDialog'), /openOverlay\('route-name-overlay'\)/);
-  assert.match(indexHtml, /'ピンからルートを作成'/);
+  assert.match(functionSource('openRouteNameDialog'), /DtpI18n\.t\('edit\.createARouteFromPins'\)/);
 });
 
 test('file route choice opens one dedicated source dialog wired into the common Escape dispatcher', () => {
   assert.match(indexHtml, /id="route-track-import-overlay"[^>]*role="dialog"/);
-  assert.match(indexHtml, /id="route-track-import-gpx"[^>]*>[^<]*GPXを取込/);
-  assert.match(indexHtml, /id="route-track-import-geojson"[^>]*>[^<]*GeoJSONを取込/);
-  assert.match(indexHtml, /id="route-track-import-cancel"[^>]*>[^<]*キャンセル/);
+  assert.match(ja, /id="route-track-import-gpx"[^>]*>GPXを取込<\/button>/);
+  assert.match(ja, /id="route-track-import-geojson"[^>]*>GeoJSONを取込<\/button>/);
+  assert.match(ja, /id="route-track-import-cancel"[^>]*>キャンセル<\/button>/);
+  assert.match(en, /id="route-track-import-gpx"[^>]*>Import GPX<\/button>/);
+  assert.match(en, /id="route-track-import-geojson"[^>]*>Import GeoJSON<\/button>/);
+  assert.match(en, /id="route-track-import-cancel"[^>]*>Cancel<\/button>/);
   assert.match(functionSource('openRouteTrackImportDialog'), /openOverlay\('route-track-import-overlay'\)/);
   assert.match(functionSource('dismissOverlayById'), /route-track-import-overlay[\s\S]*closeRouteTrackImportDialog/);
   assert.match(indexHtml, /MAIN_DISMISSIBLE_OVERLAY_IDS[\s\S]*'route-track-import-overlay'/);

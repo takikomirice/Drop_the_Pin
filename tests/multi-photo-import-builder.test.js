@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(root, 'docs/guide.ja.md'), 'utf8');
 
 function plain(value) {
   return JSON.parse(JSON.stringify(value));
@@ -22,10 +22,12 @@ function extractImportModules() {
 
 function loadDefaultPhotoPreparer(stubs = {}) {
   const start = indexHtml.indexOf('async function prepareMultiPhotoFile(');
-  const end = indexHtml.indexOf('    function locationMessageForMetadataStatus(', start);
+  const end = indexHtml.indexOf('    function readExifGps(', start);
   assert.notEqual(start, -1, 'Expected default multi-photo preparer');
-  assert.notEqual(end, -1, 'Expected metadata message helper after preparer');
-  const context = { console, ...stubs };
+  assert.notEqual(end, -1, 'Expected EXIF reader after preparer');
+  const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'), console, ...stubs
+  };
   vm.createContext(context);
   vm.runInContext(
     `${indexHtml.slice(start, end)}\nglobalThis.__prepareMulti = prepareMultiPhotoFile;`,
@@ -36,6 +38,7 @@ function loadDefaultPhotoPreparer(stubs = {}) {
 
 function loadBuilder(extra = {}) {
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     console,
     Number,
     Object,
@@ -58,11 +61,10 @@ function loadBuilder(extra = {}) {
   vm.runInContext(
     `${extractImportModules()}\n`
       + 'globalThis.__core = ImportJobCore;\n'
-      + 'globalThis.__builder = typeof MultiPhotoImportBuilder === "undefined" ? null : MultiPhotoImportBuilder;\n'
-      + 'globalThis.__openMulti = typeof openMultiPhotoImportPreview === "undefined" ? null : openMultiPhotoImportPreview;',
+      + 'globalThis.__builder = typeof MultiPhotoImportBuilder === "undefined" ? null : MultiPhotoImportBuilder;',
     context
   );
-  return { core: context.__core, builder: context.__builder, openMulti: context.__openMulti };
+  return { core: context.__core, builder: context.__builder };
 }
 
 function defaults(overrides = {}) {
@@ -312,7 +314,7 @@ test('standard results preserve metadata, files, object URLs, safe titles, order
   assert.deepEqual(job.items.map((item) => item.sourceRef), [first.name, second.name, third.name]);
   assert.equal(job.items[0].title, '<b>Tokyo</b>');
   assert.equal(job.items[1].title.length, core.TITLE_MAX_LENGTH);
-  assert.equal(job.items[2].title, '写真');
+  assert.equal(job.items[2].title, 'Photo');
   assert.equal(job.items[0].runtime.originalFile, first);
   assert.equal(job.items[0].runtime.uploadFile, first);
   assert.equal(job.items[0].lat, 35.6);
@@ -650,22 +652,17 @@ test('session-level ids remain unique across completed starts even with a consta
   assert.equal(new Set(ids).size, ids.length);
 });
 
-test('README summarizes production multi-photo limits and recovery controls', () => {
+test('Japanese guide summarizes production multi-photo limits and recovery controls', () => {
   assert.match(readme, /端末またはGoogle Driveから最大20枚/);
   assert.match(readme, /複数写真[^\n]*1回1〜20枚[^\n]*合計100MB/);
   assert.match(readme, /キャンセル[^\n]*再開[^\n]*失敗項目の再試行[^\n]*応答喪失時の重複防止/);
   assert.match(readme, /端末とDriveから1枚／20枚[^\n]*キャンセル[^\n]*再開[^\n]*失敗再試行/);
 });
 
-test('multi-photo preview opener stays draft-only after production launch controls are added', () => {
-  const { openMulti } = loadBuilder();
-  assert.equal(typeof openMulti, 'function');
+test('multi-photo input stays separate from single photo selection', () => {
+  assert.equal(indexHtml.includes('function openMultiPhotoImportPreview('), false);
+  assert.equal(indexHtml.includes('hidePrimaryAction'), false);
   assert.equal(/multiple(?:=|\s)/i.test(indexHtml.match(/<input[^>]*id="file-input"[^>]*>/)[0]), false);
   assert.equal(indexHtml.includes('id="multi-photo-file-input"'), true);
   assert.equal(indexHtml.includes('id="multi-photo-button"'), true);
-  const functionSource = indexHtml.slice(
-    indexHtml.indexOf('function openMultiPhotoImportPreview'),
-    indexHtml.indexOf('    const state = {', indexHtml.indexOf('function openMultiPhotoImportPreview'))
-  );
-  assert.doesNotMatch(functionSource, /ImportQueueRunner|ImportFlowController|saveMapData|google\.script\.run/);
 });

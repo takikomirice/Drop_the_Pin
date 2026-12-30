@@ -4,13 +4,18 @@ const { spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
 const target = require('../gas-project.json');
-const sourceFiles = ['Code.js', 'index.html', 'shared.html'];
+const sourceFiles = ['Code.js', 'index.html', 'shared.html', 'style.html'];
+const pack = 'Ja.js';
+const manifest = 'appsscript.json';
+const bundleFiles = [...sourceFiles, manifest];
+const allowedFiles = [...bundleFiles, pack];
+const pushUsage = '--reviewed <snapshot> [--rollback <previous-reviewed-snapshot>]';
 const remoteRoot = path.join(root, '.codex-remote');
 const configPath = path.join(root, '.clasp.json');
 
 function validateTarget(config, expected) {
   if (config.scriptId !== expected.scriptId) throw new Error('scriptId mismatch. Run gas:setup before continuing.');
-  if (!['', '.'].includes(config.rootDir)) throw new Error('rootDir must be the repository root.');
+  if (!['', '.'].includes(config.rootDir) || config.srcDir) throw new Error('rootDir must be the repository root.');
 }
 
 function compareFiles(before, after) {
@@ -18,71 +23,175 @@ function compareFiles(before, after) {
     before[name]?.replace(/\r\n/g, '\n') !== after[name]?.replace(/\r\n/g, '\n'));
 }
 
-function assertUnchanged(before, after) {
+function assertUnchanged(before, after, message = 'Remote changed since review') {
   const changes = compareFiles(before, after);
-  if (changes.length) throw new Error(`Remote changed since review: ${changes.join(', ')}. Take and review a new snapshot.`);
+  if (changes.length) throw new Error(`${message}: ${changes.join(', ')}. Take and review a new snapshot.`);
 }
 
-function preparePush(local, remote) {
-  const expected = [...sourceFiles, 'appsscript.json'].sort();
-  if (JSON.stringify(Object.keys(remote).sort()) !== JSON.stringify(expected)) {
-    throw new Error('Unexpected remote files. Review manually; no files were pushed.');
+function requireContent(files, names, label) {
+  for (const name of names) {
+    if (typeof files[name] !== 'string' || !files[name].trim()) throw new Error(`Missing ${label} source: ${name}`);
   }
-  for (const name of sourceFiles) {
-    if (typeof local[name] !== 'string' || !local[name].trim()) throw new Error(`Missing local source: ${name}`);
+}
+
+function checkBundle(files, label) {
+  const names = Object.keys(files);
+  if (names.some(name => !allowedFiles.includes(name)) || !bundleFiles.every(name => Object.hasOwn(files, name))) {
+    throw new Error(`Unexpected ${label} files. Expected: ${bundleFiles.join(', ')} with optional ${pack}.`);
   }
-  return Object.fromEntries([...sourceFiles.map(name => [name, local[name]]), ['appsscript.json', remote['appsscript.json']]]);
+  requireContent(files, names, label);
+  const settings = JSON.parse(files[manifest]);
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings) ||
+      (settings.webapp !== undefined && settings.webapp?.access !== 'MYSELF')) {
+    throw new Error(`Check ${label} manifest and MYSELF access before continuing.`);
+  }
+}
+
+function preparePush(local, remote, mode = 'normal') {
+  if (!['normal', 'rollback'].includes(mode)) throw new Error('Unknown push mode.');
+  checkBundle(remote, 'remote');
+  const sources = Object.hasOwn(local, pack) ? [...sourceFiles, pack] : sourceFiles;
+  if (mode === 'rollback') checkBundle(local, 'backup');
+  else {
+    if (Object.hasOwn(remote, pack) && !Object.hasOwn(local, pack)) {
+      throw new Error(`Normal updates cannot remove ${pack}. Restore the local file or use a reviewed rollback.`);
+    }
+    requireContent(local, sources, 'local');
+  }
+  return Object.fromEntries([...sources.map(name => [name, local[name]]), [manifest, remote[manifest]]]);
 }
 
 function writeJson(file, value) {
   fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 }
 
-function runNode(script, args) {
+function runNode(script, args, { capture = false, timeout = 180000 } = {}) {
   const result = spawnSync(process.execPath, [script, ...args], {
-    cwd: root, stdio: 'inherit', timeout: 180000,
+    cwd: root, stdio: capture ? ['inherit', 'pipe', 'inherit'] : 'inherit', encoding: 'utf8', timeout,
     env: { ...process.env, NODE_USE_SYSTEM_CA: '1' }
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Command failed (exit ${result.status}).`);
+  return result.stdout;
 }
 
 function clasp(args) {
-  runNode(path.join(root, 'node_modules/@google/clasp/build/src/index.js'), args);
+  return runNode(path.join(root, 'node_modules/@google/clasp/build/src/index.js'), args, { capture: args.includes('--json') });
 }
 
-function readSources(directory) {
+function localFiles() {
   const files = {};
-  function walk(folder, prefix = '') {
-    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-      if (entry.name.startsWith('.')) continue;
-      const name = prefix + entry.name;
-      if (entry.isDirectory()) walk(path.join(folder, entry.name), name + '/');
-      else if (/\.(js|gs|html|json)$/.test(name)) files[name] = fs.readFileSync(path.join(folder, entry.name), 'utf8');
-    }
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!allowedFiles.includes(entry.name)) continue;
+    if (!entry.isFile()) throw new Error(`Expected a regular local file: ${entry.name}`);
+    files[entry.name] = fs.readFileSync(path.join(root, entry.name), 'utf8');
   }
-  walk(directory);
+  requireContent(files, Object.hasOwn(files, pack) ? allowedFiles : bundleFiles, 'local');
   return files;
 }
 
-function snapshot() {
+function readSources(directory, staging = false) {
+  if (!fs.lstatSync(directory).isDirectory()) throw new Error('Expected a GAS directory, not a link.');
+  const entries = fs.readdirSync(directory, { withFileTypes: true });
+  if (entries.some(entry => !entry.isFile())) throw new Error('Unexpected folder or link in GAS files.');
+  const config = JSON.parse(fs.readFileSync(path.join(directory, '.clasp.json'), 'utf8'));
+  if (config.scriptId !== target.scriptId) throw new Error('Snapshot scriptId mismatch.');
+  if (config.rootDir !== directory || config.srcDir) throw new Error('Snapshot rootDir mismatch.');
+  const files = {};
+  for (const { name } of entries) {
+    if (name === '.clasp.json' || (staging && name === '.claspignore')) continue;
+    if (!allowedFiles.includes(name)) throw new Error(`Unexpected GAS file: ${name}`);
+    files[name] = fs.readFileSync(path.join(directory, name), 'utf8');
+  }
+  return files;
+}
+
+function snapshot(directory) {
   fs.mkdirSync(remoteRoot, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(remoteRoot, 'snapshot-'));
+  if (directory) fs.mkdirSync(directory);
+  else directory = fs.mkdtempSync(path.join(remoteRoot, 'snapshot-'));
   const project = path.join(directory, '.clasp.json');
   writeJson(project, { scriptId: target.scriptId, rootDir: directory });
-  clasp(['-P', project, 'pull']);
+  const { pulledFiles } = JSON.parse(clasp(['-P', project, '--json', 'pull']));
+  const files = readSources(directory);
+  // clasp can list an empty source without writing it.
+  const paths = Object.keys(files).map(name => path.relative(root, path.join(directory, name)));
+  if (!Array.isArray(pulledFiles) || JSON.stringify(pulledFiles.sort()) !== JSON.stringify(paths.sort())) {
+    throw new Error('Incomplete pull. Remote files do not match the snapshot.');
+  }
   console.log(`Snapshot: ${path.relative(root, directory)}`);
-  return directory;
+  checkBundle(files, 'remote');
+  return files;
 }
 
 function reviewedSnapshot(argument) {
-  if (!argument) throw new Error('Usage: gas:push -- --reviewed .codex-remote/snapshot-...');
   const directory = fs.realpathSync(path.resolve(root, argument));
   const relative = path.relative(fs.realpathSync(remoteRoot), directory);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Snapshot must be inside .codex-remote.');
-  const config = JSON.parse(fs.readFileSync(path.join(directory, '.clasp.json'), 'utf8'));
-  if (config.scriptId !== target.scriptId) throw new Error('Snapshot scriptId mismatch.');
+  if (path.dirname(relative) !== '.' || !relative.startsWith('snapshot-')) throw new Error('Expected .codex-remote/snapshot-...');
   return directory;
+}
+
+function parsePush(args) {
+  const [, flag, reviewed, option, backup] = args;
+  const isPath = value => value?.trim() && !value.startsWith('-');
+  if (flag === '--reviewed' && isPath(reviewed)) {
+    if (args.length === 3) return { mode: 'normal', reviewed };
+    if (args.length === 5 && option === '--rollback' && isPath(backup)) return { mode: 'rollback', reviewed, backup };
+  }
+  throw new Error(`Usage: gas:push -- ${pushUsage}`);
+}
+
+// Keep the final pull and actual staging directory paired with the review.
+function pushDirectory(directory) {
+  return path.join(remoteRoot, 'push-' + path.basename(directory));
+}
+
+function checkRollback(directory, backup, reviewed) {
+  const prior = pushDirectory(directory);
+  assertUnchanged(backup, readSources(path.join(prior, 'before')), 'Backup differs from pre-push snapshot');
+  // The original push used the then-live manifest. A newly reviewed manifest
+  // can differ, but every source must still match what that push sent.
+  assertUnchanged({ ...reviewed, [manifest]: backup[manifest] },
+    readSources(path.join(prior, 'applied'), true), 'Applied files differ from review');
+}
+
+function push({ mode, reviewed, backup }) {
+  const directory = reviewedSnapshot(reviewed);
+  const before = readSources(directory);
+  const backupDirectory = backup && reviewedSnapshot(backup);
+  if (backupDirectory === directory) throw new Error('Review and backup must be distinct snapshots.');
+  const local = localFiles();
+  const sources = backupDirectory ? readSources(backupDirectory) : local;
+  preparePush(sources, before, mode);
+  if (backupDirectory) checkRollback(backupDirectory, sources, before);
+
+  // Validate before the last remote fetch to minimize the race window.
+  runNode(path.join(root, 'node_modules/npm/bin/npm-cli.js'), ['run', 'validate'], { timeout: 1200000 });
+  validateTarget(JSON.parse(fs.readFileSync(configPath, 'utf8')), target);
+  assertUnchanged(local, localFiles(), 'Local files changed during validation');
+  const update = pushDirectory(directory);
+  fs.mkdirSync(update); // Never overwrite the evidence for a previous push.
+  const latest = snapshot(path.join(update, 'before'));
+  assertUnchanged(before, readSources(directory), 'Review changed before push');
+  assertUnchanged(before, latest);
+  if (backupDirectory) {
+    assertUnchanged(sources, readSources(backupDirectory), 'Backup changed before push');
+    checkRollback(backupDirectory, sources, latest);
+  }
+  const files = preparePush(sources, latest, mode);
+  const staging = path.join(update, 'applied');
+  fs.mkdirSync(staging);
+  for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(staging, name), content);
+  const project = path.join(staging, '.clasp.json');
+  writeJson(project, { scriptId: target.scriptId, rootDir: staging });
+  const ignore = path.join(staging, '.claspignore');
+  fs.writeFileSync(ignore, ['**/**', ...Object.keys(files).map(name => '!' + name), ''].join('\n'));
+  assertUnchanged(files, readSources(staging, true), 'Staged files changed');
+  console.log(`Rollback source: ${path.relative(root, directory)}. Keep ${path.relative(root, update)} with it.`);
+  clasp(['-P', project, '-I', ignore, 'push']);
+  const verified = snapshot();
+  assertUnchanged(files, verified, 'GAS HEAD readback mismatch after push');
+  console.log('GAS HEAD updated and verified. Versioned web app deployments were not changed.');
 }
 
 function main(args) {
@@ -112,40 +221,19 @@ function main(args) {
     clasp(['-P', configPath, 'show-file-status']);
   } else if (command === 'doctor') {
     console.log(`Node ${process.version}; target: ${target.name}`);
-    for (const name of [...sourceFiles, 'appsscript.json']) fs.accessSync(path.join(root, name));
+    localFiles();
     clasp(['show-authorized-user']);
     clasp(['-P', configPath, 'list-deployments', target.scriptId]);
   } else if (command === 'snapshot') {
-    const directory = snapshot();
-    const remote = readSources(directory);
-    const local = Object.fromEntries([...sourceFiles, 'appsscript.json'].map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]));
+    const remote = snapshot();
+    const local = localFiles();
     console.log(`Local/remote differences: ${compareFiles(remote, local).join(', ') || 'none'}`);
   } else if (command === 'deployments') {
     clasp(['-P', configPath, 'list-deployments', target.scriptId]);
   } else if (command === 'push') {
-    if (args.length !== 3 || args[1] !== '--reviewed') throw new Error('Usage: gas:push -- --reviewed .codex-remote/snapshot-...');
-    const reviewed = readSources(reviewedSnapshot(args[2]));
-    // Run validation before fetching the latest remote to minimize the race window.
-    runNode(path.join(root, 'node_modules/npm/bin/npm-cli.js'), ['run', 'validate']);
-    const latestDirectory = snapshot();
-    const latest = readSources(latestDirectory);
-    assertUnchanged(reviewed, latest);
-    const local = Object.fromEntries(sourceFiles.map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]));
-    const filesToPush = preparePush(local, latest);
-    const staging = fs.mkdtempSync(path.join(remoteRoot, 'push-'));
-    // Deployment permissions, timezone and scopes belong to the remote environment.
-    for (const [name, content] of Object.entries(filesToPush)) fs.writeFileSync(path.join(staging, name), content);
-    const project = path.join(staging, '.clasp.json');
-    writeJson(project, { scriptId: target.scriptId, rootDir: staging });
-    const ignore = path.join(staging, '.claspignore');
-    fs.writeFileSync(ignore, '**/**\n!Code.js\n!index.html\n!shared.html\n!appsscript.json\n');
-    const staged = readSources(staging);
-    clasp(['-P', project, '-I', ignore, 'push']);
-    const verified = readSources(snapshot());
-    assertUnchanged(staged, verified);
-    console.log('GAS HEAD updated and verified. Versioned web app deployments were not changed.');
+    push(parsePush(args));
   } else {
-    throw new Error('Commands: setup, links, status, doctor, snapshot, deployments, push --reviewed <snapshot>');
+    throw new Error(`Commands: setup, links, status, doctor, snapshot, deployments, push ${pushUsage}`);
   }
 }
 

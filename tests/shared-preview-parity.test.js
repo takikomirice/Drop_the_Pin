@@ -6,8 +6,9 @@ const test = require('node:test');
 const root = path.resolve(__dirname, '..');
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8');
-const indexCss = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
-const sharedCss = sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const commonStyle = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8');
+const indexCss = commonStyle + indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const sharedCss = commonStyle + sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 const sharedMainScriptStart = sharedHtml.lastIndexOf('<script>', sharedHtml.indexOf('const SHARED_DEFAULT_COLOR'));
 const sharedBody = sharedHtml.slice(
   sharedHtml.indexOf('<body'),
@@ -191,10 +192,10 @@ test('shared preview search copies the index search hierarchy and accessible lab
     searchMarkup,
     /<span class="shared-map-search-leading-icon" aria-hidden="true">[\s\S]*?<div class="shared-map-search-field">[\s\S]*?<input id="shared-search-input"/
   );
-  assert.match(searchMarkup, /placeholder="ピン・タグ・場所を検索" aria-label="ピン・タグ・場所を検索"/);
+  assert.match(searchMarkup, /data-i18n-placeholder="shared.search" placeholder="Search pins, tags or places" data-i18n-aria-label="shared.search" aria-label="Search pins, tags or places"/);
   assert.match(
     searchMarkup,
-    /id="shared-search-toggle"[^>]*aria-label="フィルタ・ソート"[^>]*aria-controls="shared-search-expanded"[^>]*aria-expanded="false"[^>]*title="フィルタ・ソート"/
+    /id="shared-search-toggle"[^>]*aria-label="Filter and sort"[^>]*aria-controls="shared-search-expanded"[^>]*aria-expanded="false"[^>]*title="Filter and sort"/
   );
   assert.match(searchMarkup, /id="shared-geocode-results"[\s\S]*id="shared-search-expanded"/);
   assert.doesNotMatch(searchMarkup, /shared-inline-help/);
@@ -269,7 +270,7 @@ test('shared readonly pin cards keep their hierarchy while index editable rows o
   assert.match(thumbRenderer, /class="list-thumb"[\s\S]*'list-thumb-icon'/);
   assert.match(renderer, /class="list-meta"[\s\S]*class="list-title"[\s\S]*class="list-subtitle"/);
   assert.match(renderer, /class="view-card-chevron"[\s\S]*<svg/);
-  assert.match(renderer, /aria-label="[^"]*の詳細を表示"/);
+  assert.match(renderer, /button\.setAttribute\('aria-label', DtpI18n\.t\('shared.details', \{ title \}\)\)/);
   assert.doesNotMatch(renderer, /shared-list-copy|shared-list-pin-icon/);
   assert.doesNotMatch(renderer, /<button[\s\S]*<button/);
   assert.doesNotMatch(renderer, /pin-drag-handle|pin-row-menu-btn/);
@@ -354,8 +355,8 @@ test('shared route pin rows copy index order typography and retain readonly deta
 
 test('shared mobile tabs copy index icon label structure and support keyboard navigation', () => {
   const tabs = markupBetween(sharedBody, '<div id="shared-mobile-sheet-tabs"', '</div>');
-  assert.match(tabs, /id="shared-mobile-pins-tab"[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-controls="shared-pin-section"[^>]*tabindex="0"[\s\S]*<svg[^>]*aria-hidden="true"[\s\S]*<span>ピン<\/span>/);
-  assert.match(tabs, /id="shared-mobile-routes-tab"[^>]*role="tab"[^>]*aria-selected="false"[^>]*aria-controls="shared-route-section"[^>]*tabindex="-1"[\s\S]*<svg[^>]*aria-hidden="true"[\s\S]*<span>ルート<\/span>/);
+  assert.match(tabs, /id="shared-mobile-pins-tab"[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-controls="shared-pin-section"[^>]*tabindex="0"[\s\S]*<svg[^>]*aria-hidden="true"[\s\S]*<span data-i18n="shared.pins">Pins<\/span>/);
+  assert.match(tabs, /id="shared-mobile-routes-tab"[^>]*role="tab"[^>]*aria-selected="false"[^>]*aria-controls="shared-route-section"[^>]*tabindex="-1"[\s\S]*<svg[^>]*aria-hidden="true"[\s\S]*<span data-i18n="shared.routes">Routes<\/span>/);
   const tabRule = ruleBody(sharedCss, '#shared-mobile-sheet-tabs button');
   const indexTabRule = ruleBody(indexCss, '#mobile-sheet-tabs button');
   ['min-width', 'min-height', 'padding', 'border', 'border-radius', 'background', 'color', 'font-size', 'font-weight'].forEach((property) => {
@@ -419,7 +420,9 @@ test('shared readonly detail uses the index narrow bottom sheet and populates ev
   assert.equal(declaration(narrowSheet, 'border-radius'), '20px 20px 0 0');
   assert.equal(declaration(narrowSheet, 'border-bottom'), '0');
 
-  const detail = functionSource(sharedHtml, 'openSharedDetail');
+  const open = functionSource(sharedHtml, 'openSharedDetail');
+  assert.match(open, /renderSharedDetailText\(pin\)/);
+  const detail = open + functionSource(sharedHtml, 'renderSharedDetailText');
   [
     'shared-detail-title', 'shared-detail-image', 'shared-detail-status',
     'shared-detail-tags', 'shared-detail-description', 'shared-detail-routes',

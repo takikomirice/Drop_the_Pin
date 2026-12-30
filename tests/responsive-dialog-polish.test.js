@@ -1,10 +1,12 @@
+const { markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
-const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 const mainScriptStart = indexHtml.lastIndexOf('<script>', indexHtml.indexOf('const appStartupStartedAt'));
 const bodyMarkup = indexHtml.slice(indexHtml.indexOf('<body'), mainScriptStart)
   .replace(/<script(?:\s[^>]*)?>[\s\S]*?<\/script>/gi, '');

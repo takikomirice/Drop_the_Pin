@@ -38,7 +38,7 @@ const TOO_LARGE_CODE = 'SHARED_PAYLOAD_TOO_LARGE';
 const CREATE_TOO_LARGE = {
   ok: false,
   errorCode: TOO_LARGE_CODE,
-  error: '共有対象が大きすぎます。ピンまたはルートを減らしてください。'
+  error: 'Too much data to share. Select fewer pins or routes.'
 };
 const READ_TOO_LARGE = {
   ok: false,
@@ -59,6 +59,7 @@ function createSheet(rows, name, rangeReads) {
     getRange(row, column, numRows = 1, numColumns = 1) {
       const sheet = this;
       const range = {
+        getFormulas: () => Array.from({ length: numRows }, () => Array(numColumns).fill('')),
         getValue() { return (sheet.rows[row - 1] || [])[column - 1]; },
         getValues() {
           rangeReads.push({ sheet: name, row, column, numRows, numColumns });
@@ -129,6 +130,7 @@ function trackFixture(id, sourceType, pointCount, orderIndex) {
 function loadApi(options = {}) {
   const rangeReads = [];
   const sheets = {
+    config: require('./legacy-access-fixture').legacyConfig(),
     share_links: createSheet(options.shareRows || [SHARE_HEADERS], 'share_links', rangeReads),
     map_info: createSheet(options.mapRows || [MAP_HEADERS], 'map_info', rangeReads),
     routes: createSheet(options.routeRows || [ROUTE_HEADERS], 'routes', rangeReads),
@@ -148,11 +150,13 @@ function loadApi(options = {}) {
     Logger: { log() {} },
     ScriptApp: { getService: () => ({ getUrl: () => 'https://script.example/exec' }) },
     Utilities: { getUuid: () => 'new-share-token' },
+    LockService: require('./legacy-access-fixture').mutationLocks(),
     CacheService: {
       getScriptCache: () => ({
         get: (key) => key === `EDIT_TOKEN_${EDIT_TOKEN}` ? '1' : null
       })
     },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: { getActiveSpreadsheet: () => spreadsheet }
   };
   vm.runInNewContext(`${codeJs}
@@ -381,6 +385,39 @@ test('shared track assembly reads geometry cells for selected tracks only', () =
   }]);
 });
 
+test('shared audio follows the exact JSON budget when a selected track breaks and is repaired', () => {
+  const { makeHarness, validMp3Bytes } = require('./audio-storage-harness');
+  const track = trackFixture('track-a', 'gpx', 2, 0);
+  const token = 'share-budget';
+  const audioId = 'audio_budget_12345';
+  const harness = makeHarness({ sheets: {
+    share_links: [SHARE_HEADERS, storedShareRow(token, [{ type: 'gpx-route', id: 'track-a' }])],
+    map_info: [MAP_HEADERS, pinRow('pin-a', { description:'', audioId })],
+    tracks: [TRACK_HEADERS, track.metadata],
+    track_segments: [TRACK_SEGMENT_HEADERS, ...track.segments]
+  } });
+  harness.addFile(audioId, 'audio.mp3', 'audio/mpeg', validMp3Bytes(4096), [harness.audioFolder.id]);
+  const view = () => harness.api.getSharedViewData(token);
+  const read = () => harness.api.getSharedPinAudioData({ shareToken: token, pinId: 'pin-a' });
+  const original = view();
+  assert.equal(original.routes.length, 1);
+  const pin = harness.sheets.get('map_info').rows[1];
+  pin[2] = 'a'.repeat(5 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(original)));
+  assert.equal(read().byteLength, 4096);
+  pin[2] += 'a';
+  assert.deepEqual(plain(view()), READ_TOO_LARGE);
+  assert.throws(read, /shared pin audio is unavailable/);
+
+  // Same metadata, different public geometry. A broken track is omitted from the DTO.
+  const segment = harness.sheets.get('track_segments').rows[1];
+  const points = segment[4];
+  segment[4] = '{broken';
+  assert.equal(view().routes.length, 0);
+  assert.equal(read().byteLength, 4096);
+  segment[4] = points;
+  assert.throws(read, /shared pin audio is unavailable/);
+});
+
 test('one public pin plus 49999 track points succeeds without double-counting pin-route pinIds', () => {
   const fixtures = [
     trackFixture('track-a', 'gpx', 20000, 0),
@@ -433,7 +470,8 @@ test('coordinate overflow stops before rebuilding the crossing and remaining sel
 });
 
 test('create and read use the same DTO builder and clients show the dedicated safe message', () => {
-  const createSource = functionSource(codeJs, 'createShareLink');
+  assert.match(functionSource(codeJs, 'createShareLink'), /return createShareLinkLocked_\(data\)/);
+  const createSource = functionSource(codeJs, 'createShareLinkLocked_');
   const projectionSource = functionSource(codeJs, 'resolveSharedProjection_');
   const readSource = functionSource(codeJs, 'getSharedViewData');
   assert.match(createSource, /buildSharedViewDataForLink_/);
@@ -442,8 +480,11 @@ test('create and read use the same DTO builder and clients show the dedicated sa
 
   const safeMessage = '共有データが大きすぎるため表示できません。共有対象を減らしてください。';
   assert.match(indexHtml, /SHARED_PAYLOAD_TOO_LARGE/);
-  assert.ok(indexHtml.includes(safeMessage));
+  const editPack = require('./shared-i18n-harness')('edit').pack.messages;
+  const messageIds = Object.keys(editPack).filter(id => editPack[id] === safeMessage);
+  assert.ok(indexHtml.includes(safeMessage) || messageIds.some(id => indexHtml.includes(id)));
   assert.match(sharedHtml, /shared_payload_too_large/);
   assert.match(sharedHtml, /SHARED_PAYLOAD_TOO_LARGE/);
-  assert.ok(sharedHtml.includes(safeMessage));
+  assert.ok(sharedHtml.includes("DtpI18n.t('shared.tooLarge')"));
+  assert.equal(require('./shared-i18n-harness')().t('shared.tooLarge'), safeMessage);
 });

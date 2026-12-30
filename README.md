@@ -1,293 +1,59 @@
-# Drop the Pin
-
-Google Apps Script と Leaflet.js で動作する、写真・音声・ピン・ルートを地図上で管理・共有するアプリです。写真の位置情報を利用した自動配置、GPSのない写真や音声ピンの手動配置、複数形式のデータ交換、閲覧専用の共有ビューに対応しています。
-
-## 主な機能
-
-### ピン、写真、音声
-
-- 写真付き／写真なしピンの追加、編集、複製、移動、未配置化、削除
-- EXIF GPSによる自動配置と、EXIF撮影日時によるイベント時刻入力
-- GPSのない写真を未配置で保存し、あとから地図上へ配置
-- JPEG、PNG、WebP、GIF、HEIC / HEIFに対応
-- HEIC / HEIFはGPSと撮影日時を読み取ったあと、ブラウザ内でJPEG へ変換してから Google Drive へ保存
-- 端末またはGoogle Driveから最大20枚の写真をまとめて取り込み
-- 写真のない既存ピンへの写真追加と、編集・共有画面の全体表示ビューア
-- 端末またはGoogle DriveのM4A、MP3、WAVをブラウザ内で切り出し、MP3へ変換してピンを作成
-- 既存ピンへの音声追加、差し替え、削除。写真と音声は同じピンに保持でき、音声は1ピンにつき1件
-- 音声はピン詳細を開いたときだけ取得し、編集・プレビュー・共有URLでブラウザ標準プレーヤーにより再生
-- タイトル、説明、タグ、色、アイコン、状態、イベント時刻、参考URLの管理
-- 複数ピンの選択、一括状態変更、一括タグ・アイコン変更、一括削除
-
-### データ交換とルート
-
-- CSV／GeoJSON Pointによる全ピンのエクスポートと写真なしピンのインポート
-- GPX 1.0 / 1.1およびGeoJSONのLineString／MultiLineStringによるトラック取込
-- 写真の撮影時刻とトラック時刻を照合し、GPSのない写真の配置候補を表示
-- ピンルートの作成、ピン追加、並べ替え、表示切替、直線／道路沿い表示、循環ルート
-- GPX／GeoJSONトラックの並べ替え、表示設定編集、地図フィット、削除
-- ピンルート、GPXルート、GeoJSONルートを統合した一覧と共有表示
-
-### 閲覧と操作
-
-- 地図のピンを押すと写真とタイトルの吹き出しを表示。写真を押すと拡大、右上のⓘで日時・説明・タグ・リンクを写真に重ねて表示。「その他の操作」から既存の編集・共有・音声操作へ進めます。
-- 密集ピンは件数にまとめ、拡大すると個別表示。同じ場所のピンは放射状に展開します。元のピンやルート順序は変えません。
-- 起動時は設定・ピン・ルート・GPXを並行取得します。初期読み込み中は編集操作を待機し、PCでも読み込み状態を表示します。ピンの読み込み失敗時は再試行からページを読み直せます。
-- 上部バーの「地図」から、通常地図（OSM）と陰影起伏図（国土地理院）を同じ中心・縮尺で切り替えます。縮尺は右下の出典表示の上に表示します。通信失敗はメニュー内で案内し、再試行できます。
-- 陰影起伏図は世界版（ズーム0～8）を下敷きに、日本の詳細図（ズーム2～16）を重ねます。日本版・世界版を選び分ける必要はありません。各上限を超えると元画像を拡大するため粗くなります。
-- 白地図・地質・植生・バイオームと現在地追従は標準搭載していません。「使い方」末尾の「地図を追加したい方へ」で案内しているとおり、追加の地図は各自のアプリをカスタマイズして設定します。提供元の利用条件・料金は各自で確認してください。アプリ内の追加設定画面はありません。[追加方法](docs/DEVELOPMENT.md#地図の個人カスタマイズ)
-
-- タイトル・説明・タグ検索、色・アイコン・状態・配置状態・並び順による絞り込み
-- ダーク／ライトテーマと、PC・タブレット・スマートフォン向けレスポンシブUI
-- 入力プリセットの追加、編集、複製、有効切替、並べ替え、明示適用
-- 通常URLの閲覧専用画面、編集URLの編集画面、条件付き共有リンク
-- 共有ビューでの検索、フィルタ、ルート表示切替、キャッシュ済み道路ルート表示
-- 共有リンク一覧から共有ビューURLをコピーし、共有リンクごとにQRコードを表示
-
-## 対応形式と主な上限
-
-| 対象 | 対応形式・上限 |
-| --- | --- |
-| 単体写真 | JPEG、PNG、WebP、GIF、HEIC / HEIF |
-| 複数写真 | JPEG、PNG、WebP、HEIC / HEIF、1回1〜20枚、合計100MBまで |
-| Drive写真 | 1ファイル15MBまで、取込対象は設定したルートフォルダ直下 |
-| 端末音声 | M4A、MP3、WAV、1ファイル200MB・10分まで。50MB超または5分超は処理前に確認 |
-| Drive音声 | M4A、MP3、WAV、1ファイル15MBまで、取込対象は設定したルートフォルダ直下 |
-| 音声の切り出しと保存 | 0.5〜120秒、48kHz・192kbpsのMP3、保存時4MBまで |
-| CSVピン | UTF-8、2MB・20データ行まで |
-| GeoJSONピン | FeatureCollection、Pointまたはgeometry: null、2MB・20 Featureまで |
-| GeoJSONトラック | LineString／MultiLineString、5MB・100,000 source point、20 Feature・200 source segmentまで。完全重複を除去し、時刻付きpointは必要時に最大5秒間隔へ圧縮、時刻なしpointは形状を保って圧縮、4時間以上の中断で分割。保存は1ルート200 segment・20,000 point、1回最大20ルート |
-| GPXトラック | GPX 1.0 / 1.1、trk／rte、5MB・100,000 source pointまで。完全重複を除去し、必要時は最大5秒間隔に圧縮、4時間以上の中断で分割。保存は1ルート200 segment・20,000 point、1回最大20ルート |
-| 保存済みトラック | 100件まで、線幅は4で統一 |
-| 入力プリセット | 100件まで |
-| ピンのタグ | 1ピン5件まで |
-
-CSV／GeoJSON Pointの上限超過は切り捨てず、取込前にエラーとして扱います。GPX／GeoJSONトラックは上記ルールで正規化・圧縮・分割し、生成したルートを表示順に保存します。CSV／GeoJSON Pointのエクスポートには写真、Drive ID、編集・共有トークン、ルート、取込管理情報を含めません。
-
-## 位置情報と安全設計
-
-### 位置情報・写真
-
-Drop the PinはEXIF GPSを使って写真の撮影場所へピンを配置します。写真側の位置情報設定や書き出し・共有方法によってGPSや撮影日時が削除されている場合は、地図上で位置を選ぶか未配置で保存してください。
-
-位置情報にはプライバシー上の注意が必要です。自宅・通学路・個人が特定される場所の写真は投稿しないでください。共有リンクを作成する前に、写真・説明・タグ・リンク・地点に個人情報や詳細すぎる位置情報が含まれていないか確認してください。
-
-アプリが新規作成する表示用画像だけをリンク共有へ設定します。元のDrive写真の共有設定は変更しません。組織でリンク共有が禁止されている場合は、管理者と公開可能な保存先を確認してください。
-
-### 位置情報・音声
-
-音声ファイルの位置情報やファイル名は、ピンの位置決定に使用しません。音声から新しいピンを作る場合は、地図上で位置を指定するか未配置で保存します。既存ピンへ音声を追加・差し替えしても、そのピンの位置は変更しません。同じピンに写真と音声がある場合も、位置情報を反映するのは写真だけです。
+# Drop the Pin!
 
-### 編集URLと共有ビュー
+**English** · [日本語](README.ja.md)
 
-- 通常URLでは閲覧専用です。編集には`mode=edit&editKey=`を含む編集URLを使います。
-- 編集URLはconfig シートの `EDIT_URL` から開きます。必要に応じてメニューの「編集URLを更新・開く」で再生成できます。
-- EDIT_KEY は config シートで管理します。EDIT_KEY は個人認証ではなく共有鍵であり、編集URLを知っている人は共同編集できます。
-- WEB_APP_URL は config シートで管理するデプロイ済みWebアプリURLです。EDIT_URL を知っている人は共同編集できるため、共有範囲を限定してください。
-- 6時間で切れるのは EDIT_KEY ではなく一時編集トークンです。開きっぱなしで編集できなくなった場合は、同じ編集URLを再読み込みしてください。
-- 編集キーを再生成すると EDIT_URL も更新され、古い編集URLは無効になります。
-- 共有ビューは閲覧専用で、ピンやルートの追加・編集・削除はできません。
-- 音声付きピンではブラウザ標準プレーヤーを表示します。対応ブラウザではダウンロード項目だけを非表示にし、再生、一時停止、シーク、音量などの表示や外観はブラウザにより異なります。
-- ダウンロードUIは非表示にしますが、ブラウザへ配信した音声の保存や取得を技術的に完全禁止するものではありません。
-- QRは閲覧専用共有ビューURLです。QRには編集URL、editKey、編集トークンを含めません。外部QR生成APIを使わずブラウザ内で生成します。
-- 共有前に、写真・説明・地点・タグ・リンクの公開範囲を確認してください。
-
-### 地図・検索・経路サービス
-
-地図はLeaflet.js + OpenStreetMapを使用し、Google Maps API は使っていません。住所 / 地名検索にはNominatim、道路沿いルートにはOSRM public demo serverを使う場合があります。OSRM public demo serverは本番・大規模利用向けではありません。大量検索や高頻度利用を避け、必要に応じて自己ホストや代替サービスを検討してください。
-
-## 技術構成
-
-- Backend: Google Apps Script
-- Frontend: `index.html`
-- Shared view: `shared.html`
-- Map: Leaflet.js + OpenStreetMap
-- EXIF: `exif-js`
-- HEIC / HEIF conversion: `heic-to@1.5.2`
-- HEIC / HEIF metadata: `ExifReader@4.41.0`
-- Audio editing: `HemisphereAudioEditor`
-- Audio conversion: `mediabunny@1.50.8`、`@mediabunny/mp3-encoder@1.50.8`
-- Drag and drop: SortableJS
-- Storage: Google Drive、Google Spreadsheet
-- Development: Node.js組み込みテストランナー、Playwright、`clasp`
+Map a field trip with photos and sound clips, then compare the route you planned with the one you took. Drop the Pin! runs in Google Apps Script. It stores pins in a Google Sheet and media in Drive.
 
-## セットアップとデプロイ
+[Download v3.0.0](https://github.com/takikomirice/Drop_the_Pin/releases/tag/v3.0.0) · [Member access](docs/guide.md#member-access) · [Legacy setup](docs/guide.md#create-a-map) · [Try six stops in Tokyo](docs/guide.md#six-stops-in-tokyo) · [Update or recover](docs/guide.md#update-an-existing-map) · [Check sharing](docs/guide.md#check-sharing)
 
-このリポジトリをCodexから継続開発する場合は、[開発環境の手順](docs/DEVELOPMENT.md)を参照してください。テスト用GASへの接続確認、リモート退避、検証付き同期、ローカル部品プレビューを利用できます。このPCのPowerShellでは `.\npm.cmd run gas:doctor` で接続を確認できます。
+![Silent playback at 1.5× from Tokyo Tower to Minato City Hall. The stop card changes on arrival.](docs/screenshots/en-playback.gif)
 
-### 必要なもの
+The v3.0.0 demo follows six stops from Tokyo Tower to the National Diet Building. The dashed line connects the planned stops. The solid line follows a simulated GPS recording. [Desktop and mobile screenshots and credits](docs/screenshots/README.md#english)
 
-- Googleアカウント
-- Google Apps Scriptプロジェクト
-- 投稿データ用Googleスプレッドシート
-- 写真・音声保存用Google Driveフォルダ
-- Node.js
-- `clasp`
+## Explore a trip
 
-### 手順
+1. **Open a stop.** Select pin 1, then select the photo to see Tokyo Tower lit up at night. At a stop with a recording, choose **Play audio**. The playback example uses a silent test clip.
+2. **Compare routes.** Open **Routes → Journeys**. In the top list, pick a trip with both a plan and a recording. Choose **Compare** in the display menu to see the dashed plan and the solid recording.
+3. **Follow the track.** Choose **Recording** for playback, then select **Play route**. Select **Back to map** to return. On a shared link, open **Routes** to play a route the owner included.
 
-1. `clasp`をインストールしてログインします。
+![A dashed walking plan and a solid simulated GPS track overlaid on a map of six Tokyo stops](docs/screenshots/en-desktop-compare.png)
 
-   ```bash
-   npm install -g @google/clasp
-   clasp login
-   ```
+**[Add audio to a photo pin on desktop](docs/guide.md#attach-audio-to-a-pin)**. Preview clips from 0.5 to 120 seconds in full. Longer recordings open the range editor. Check the MP3 and save to keep both photo and sound.
 
-2. `.clasp.json.example`を`.clasp.json`へコピーし、Apps Scriptの`scriptId`を設定します。
+[Zoom, audio and CSV screenshots](docs/screenshots/README.md#edit-a-stop) · [Import photos and pins](docs/guide.md#import-pins-and-photos) · [Check an uncertain save](docs/guide.md#check-an-uncertain-save)
 
-   ```json
-   {
-     "scriptId": "YOUR_SCRIPT_ID_HERE",
-     "rootDir": "."
-   }
-   ```
+On your own map, place photos by GPS, match them to a track by time or set pins by hand. [Import GPX or GeoJSON](docs/guide.md#import-and-match-a-recording) to compare a track from another device with your plan.
 
-3. スプレッドシートに紐づいたApps Scriptから、`設定 -> 初期設定`を実行します。`setupSheet()`により必要なシートと不足ヘッダーが作成・補修されます。
+For walking or cycling, connect stops with straight lines or import a GPX route you prepared in advance. Keep the original GPX file separately. Road routing is available only for driving. The app can reuse a matching route saved in the spreadsheet. It asks for confirmation each time it sends stop coordinates to OSRM.
 
-4. `config`シートの`IMAGE_DRIVE_URL`へ写真・音声を管理するDriveルートフォルダURLを設定します。設定名は従来のままですが、v2.1.0では写真と音声の共通ルートです。必要に応じて`RENAME_FILE_WITH_TITLE`を`true`にします。
+At widths of 640 CSS pixels or less, you cannot edit pins, save or export journeys, or manage sharing. Testing on physical phones and school networks is still pending.
 
-   編集画面を起動すると、不足している次の構成を自動で作成します。
+<a name="学校で使うには"></a>
 
-   ```text
-   設定ルート/
-   ├─ photos/
-   ├─ audio/
-   ├─ original/
-   │  ├─ photos/
-   │  └─ audio/
-   └─ ここに直接ファイルを入れてください.txt
-   ```
+## Get started
 
-   Driveから取り込む写真や音声は、サブフォルダではなく設定ルート直下へ入れてください。ピンへの保存が成功すると、表示用の写真は`photos`、再生用の音声は`audio`へ保存され、Driveから取り込んだ元ファイルは`original/photos`または`original/audio`へ移動します。端末から選んだ元ファイルはDriveへ複製せず、変換後のファイルだけを保存します。案内用のテキストファイルは空で、ファイル名だけを目印として使います。
+**[Member access and a class of 35](docs/guide.md#member-access)** For a new map, the installer links a blank sheet before deployment and opens **Start your map** at the regular URL. No URL copying is needed. Use **More → Management · Members** to set group editing limits or pause editing. Paused members and unidentified visitors can still view the map if the deployment admits them. Test privately with sample data. Multi-account access has not been verified for school use.
 
-5. テスト後にApps Scriptへ反映します。
+Only the installer can [import from Google Classroom](docs/guide.md#classroom). Choose a class you teach and select **Review entries** to check students by name. Email addresses stay hidden until you select **Show email** for one student. You can also paste addresses without enabling Classroom.
 
-   ```bash
-   npm install
-   npm run vendor:check
-   npm test
-   npm run test:browser
-   clasp status
-   clasp push
-   ```
+Use ○ at the top right for the map, language, theme and full screen. For existing maps, first check [migration and recovery in Japanese](docs/DEVELOPMENT.md#メンバー方式の設置と復旧). The setup and update steps below cover legacy access.
 
-6. Apps Scriptの「デプロイを管理」からWebアプリの新しいバージョンを作成します。実行者とアクセス範囲を運用方針に合わせ、デプロイ後に通常URLと`EDIT_URL`を確認します。
+**Visiting a map?** Open the link or scan the QR code from your teacher. A map set to **Only myself** is visible only to its owner.
 
-v2.1.0へ更新する場合も、既存データを維持したまま新しいシートと列を補うため、デプロイ前後に初期設定を再実行してください。
+**Creating a map?** Use a new private spreadsheet on a computer. Follow the [copy table](docs/guide.md#copy-table) for the four matching files in v3.0.0, `Code.js`, `index.html`, `shared.html` and `style.html`. English is the default. For Japanese, add `Ja.js` from the same kit and press the globe to switch to **日本語**. Keep the project's own manifest. The repository copy allows anonymous access. The older [v2.2.0 release](docs/RELEASE_NOTES.md#v220) uses three files. Avoid mixing versions.
 
-## データ構造
+<a name="シートと保存先を準備する"></a>
 
-ピンのイベント時刻は、既存の文字列セルと日時セルの両方を読み込めます。日時セルはスプレッドシートのタイムゾーンで解釈します。保存・編集のための一括データ移行や列変更は不要です。
+[Prepare private storage and test as the owner](docs/guide.md#prepare-storage-and-test-privately) before sharing. **Anyone with app access can open the regular URL to see the entire map and hear all pin audio**, even if you revoke a filtered link. Check photo permissions before uploading. The app enables link sharing on display copies, even for owner-only maps. Keep private material on a separate map. Keep the sheet, backups, edit link and key private.
 
-タイトル・説明・タグの `=` などから始まる文字列は、登録・編集・複製時にも文字として保持します。シートでは既存の保護用プレフィックスが付く場合がありますが、アプリ表示では除去されます。
+<a name="既存の地図を更新する"></a>
 
-ピンの編集保存中は「保存中…」を表示し、フォーム入力・再保存・キャンセル・編集先やプレビューへの切替を止めます。失敗時は入力内容を残して再試行できます。保存中にページを離れる場合はブラウザの確認対象になります。
+**Already have a map?** [Back up and check the save history](docs/guide.md#update-an-existing-map) before changing any files. Restoring code alone cannot restore data.
 
-| シート | 用途 |
-| --- | --- |
-| `map_info` | ピン、写真、音声ID、位置、タグ、状態、イベント時刻、アイコン |
-| `config` | Drive保存先、WebアプリURL、編集URL、動作設定 |
-| `share_links` | 共有リンク、絞り込み条件、公開対象ルート |
-| `routes` | ピンルート本体、表示設定、並び順 |
-| `route_pins` | ルートに含めるピンと順序 |
-| `route_cache` | 道路沿いルートの座標キャッシュ |
-| `tracks` | GPX／GeoJSONトラックの概要、表示設定、並び順 |
-| `track_segments` | トラックのsegment座標 |
-| `input_presets` | タグ、色、アイコン、状態の入力プリセット |
-| `import_receipts` | 写真・音声・CSV・GeoJSON取込の重複防止と再試行管理 |
+[学校で使うには](README.ja.md#学校で使うには) · [シートと保存先を準備する](README.ja.md#シートと保存先を準備する) · [既存の地図を更新する](README.ja.md#既存の地図を更新する)
 
-`map_info`の音声IDが空の既存行もそのまま読み込めます。ピンの行には音声IDだけを保存し、音声ファイル名や再生時間は保存しません。画面の初期データにも音声本体や音声IDを含めず、音声の有無だけを返して再生時に取得します。更新時の初期設定は既存行を削除せず、不足シートや末尾列を追加・補修します。破壊的なデータ移行はありませんが、作業前にスプレッドシートとDriveのバックアップを推奨します。
+## Documentation
 
-## フェーズ別概要
+[User guide](docs/guide.md) · [Data and limits](docs/guide.md#data-and-limits) · [Language packs](docs/localization/README.md) · [Development (Japanese)](docs/DEVELOPMENT.md) · [Release notes (Japanese)](docs/RELEASE_NOTES.md)
 
-### Phase 1〜2: 基盤、安全、共有
-
-写真付きピン、未配置ピン、検索・フィルタ、編集URL、編集トークン、ルート管理、共有リンクとQRを整備しました。通常URLと共有ビューは閲覧専用とし、変更操作を編集URLへ限定しています。
-
-### Phase 3: 複数写真インポート
-
-端末写真を最大20枚まで準備・確認・編集して登録できるようにし、キャンセル、再開、失敗項目の再試行、応答喪失時の重複防止を追加しました。
-
-### Phase 4〜5: CSV／GeoJSON Point交換
-
-写真を含まないピンをCSVまたは標準GeoJSONで入出力できるようにしました。既存IDと一致する`sourceId`があっても既存ピンを上書きせず、新規ピンとして取り込みます。
-
-### Phase 6〜7: GeoJSON／GPXトラック
-
-LineString、MultiLineString、GPXのtrk／rteを独立したトラックとして保存・表示できるようにしました。segment順を維持し、トラック間やsegment間を自動接続しません。大容量GPXとGeoJSONは完全重複を除去し、時刻付きpointを必要最小限の最大5秒間隔へ圧縮します。さらにGeoJSONの時刻なしpointはsegment端、時刻付きpoint、標高極値を残しながら形状を保って圧縮し、4時間以上の記録中断または保存上限に応じて複数ルートへ分割します。
-
-### Phase 8〜9: 写真時刻照合とDrive写真
-
-写真時刻照合をPhase 8で追加し、撮影時刻とトラック時刻から配置候補を表示します。候補に表示するトラック時刻は現在のブラウザのローカル時刻です。Phase 9では設定済みDriveフォルダからの写真選択、既存ピンへの写真追加、取込元写真の保護を追加しました。
-
-### Phase 9.5-F: UIと共有の統合
-
-PC・タブレット・スマートフォン向けUIを刷新し、ピンルートと取込ルートの操作を統合しました。入力プリセット、データ画面、写真ビューア、アクセシビリティ改善、ピンルート・GPXルート・GeoJSONルートの共有表示を追加しました。
-
-### Phase 10: 音声ピン
-
-端末／Driveの音声を切り出してMP3へ変換し、新しいピンの作成または既存ピンへの追加・差し替えができるようにしました。写真と音声を分けてDriveへ保存し、元ファイルを保護する構成、再生時だけ音声を取得する軽量なプレーヤー、共有条件に従う閲覧専用再生を追加しました。
-
-## 診断、テスト、手動確認
-
-### ローカルテスト
-
-```bash
-npm run vendor:check
-npm test
-npm run test:browser
-```
-
-### 起動診断
-
-編集URLへ`debugStartup=1`を追加すると、編集画面だけに起動stageと`pin-add-ready`までの処理時間を表示します。診断のためにGASの呼び出しは追加しません。この診断は原因調査用であり、読み込みの高速化そのものは実装していません。
-
-### 手動確認の要約
-
-NodeテストとローカルのChromiumテストは実施していますが、Apps Script・実スプレッドシート・実Driveを使うデプロイ環境での確認は未実施です。デプロイ前後に次を確認してください。
-
-- [ ] 初期設定を再実行し、既存データを維持したまま必要なシートと列が補修される
-- [ ] 編集画面の起動後、設定ルートに`photos`、`audio`、`original/photos`、`original/audio`と案内ファイルが不足分だけ作成される
-- [ ] 端末とDriveから1枚／20枚の写真を取り込み、GPSあり／なし、キャンセル、再開、失敗再試行を確認する
-- [ ] 端末とDriveのM4A／MP3／WAVから音声ピンを作成し、切り出し、未配置／地図配置、保存、キャンセル、失敗再試行を確認する
-- [ ] 既存ピンへ音声を追加・差し替え・削除し、写真と音声を同時に保持でき、ピンの位置が変わらないことを確認する
-- [ ] 編集・プレビュー・条件付き共有ビューで標準プレーヤーから音声を再生し、ダウンロード項目が非表示で、共有対象外のピンの音声を取得できないことを確認する
-- [ ] GPS付きiPhone HEIC、GPSなしiPhone HEIC、GPS付きJPEGを取り込み、JPEG変換、未配置保存と自動配置を確認する
-- [ ] Chrome または EdgeとSafariで、写真を外して再選択した際に以前のプレビューや位置情報が残らないことを確認する
-- [ ] CSV／GeoJSON Pointの1件／20件取込、上限超過、不正項目削除、エクスポートからの再取込を確認する
-- [ ] YAMAPやGarminなどから出力した実GPXとGeoJSONトラックを取り込み、完全重複除去、時刻ありの最大5秒圧縮、GeoJSON時刻なしの形状圧縮、4時間中断、複数suffix、segment、時刻、標高、表示順を確認する
-- [ ] 写真時刻照合でUTC offsetとカメラ時計補正を確認し、GPSのない写真へ正しい候補を適用できる
-- [ ] ピンルート、GPXルート、GeoJSONルートを通常画面と共有画面で表示し、共有条件と表示順を確認する
-- [ ] スマートフォン、タブレット、PCで、ダイアログ、検索、一覧、取込Preview、保存、破棄、再試行を操作できる
-- [ ] Classroomなど実際の配布経路から編集URLを開き、閲覧モードと編集モードの権限制御を確認する
-
-### Apps Scriptのテスト補助関数
-
-`Code.js`には`testSaveMapData()`、`testUpdatePin()`、`testRouteCRUD()`があります。ただしPhase 1以降、変更系関数は編集トークンで保護されています。これらはApps Scriptエディタからの直接実行用の動作確認としては非推奨です。編集トークン免除やテスト専用の迂回経路は用意していないため、編集URLからの画面操作とローカルテストを利用してください。
-
-## バージョン
-
-現在のバージョンは **v2.2.0** です。[リリースノート](RELEASE_NOTES.md#v220)を参照してください。
-
-- `v1.0.0`: 写真付きピン、未配置ピン、検索・フィルタ、基本的な地図編集
-- `v1.1.0`: ピンアイコン、イベント時刻、Drive保存先、共有リンクとルート表示
-- `v1.2.0`: 編集URL、一時編集トークン、共有QR、安全案内
-- `v1.3.0`: 編集URL運用、HEIC / HEIF、シート書込みとUIの安定化
-- `v2.0.0`: 複数写真・データ交換・GPX／GeoJSONトラック、Drive写真、UIと共有機能の大幅更新
-- `v2.1.0`: 音声ピン、ブラウザ内切り出し・MP3変換、Driveメディア振り分け、編集／共有ビューの音声再生
-- `v2.1.1`: iPhone Safariを含む編集画面の写真表示を安定化し、スマートフォンでは利用できない共有・データ操作を非表示
-- `v2.1.2`: 学校アカウントを含むDrive取込、写真の適応的な並列処理、GPX／GeoJSONの重複除去・圧縮・分割、ルート追加操作を安定化
-- `v2.2.0`: 写真の吹き出し、密集ピンのまとめ表示、陰影起伏図の切り替え、起動・描画性能、日時・編集保存・読み込み失敗時の動作を改善
-
-各バージョンの詳細は[GitHub Releases](https://github.com/takikomirice/Drop_the_Pin/releases)を参照してください。
-
-## 運用上の注意
-
-- `appsscript.json`の`timeZone`は現在`America/New_York`です。運用地域に合わせて変更してください。
-- Drive上の写真・音声の共有可否はGoogle Workspaceの管理ポリシーに従います。
-- NominatimとOSRMの公開サービスへ高頻度アクセスしないでください。
-- `.claspignore`に`*.md`が含まれるため、READMEはApps Scriptへpushされません。
-
-## ライセンス
-
-[MIT License](LICENSE)
+[MIT license](LICENSE) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md)

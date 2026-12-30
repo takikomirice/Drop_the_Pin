@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const sharedHtml = fs.readFileSync(path.join(__dirname, '..', 'shared.html'), 'utf8');
-const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(__dirname, '..', 'docs/guide.ja.md'), 'utf8');
 
 function sourceFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
@@ -58,10 +58,11 @@ function loadModules() {
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935', label: '赤' }],
     PIN_ICONS: [{ id: 'default', label: '標準' }],
-    PIN_STATUSES: ['未対応', '対応中', '完了', '保留'],
+    PIN_STATUSES: ['pending', 'in_progress', 'done', 'on_hold'],
     URL,
     crypto: { randomUUID: (() => { let id = 0; return () => `uuid-${++id}`; })() }
   };
+  context.DtpI18n = require('./import-i18n-harness')('ja');
   vm.createContext(context);
   vm.runInContext(
     `${indexHtml.slice(start, end)}\n`
@@ -119,7 +120,7 @@ test('GeoJSON 3 valid plus 1 invalid Feature uses the existing pin flow and retr
   const presetApplied = modules.presets.apply(job.items[0], {
     presetId: 'preset-1', name: 'GeoJSON preset', enabled: true, orderIndex: 0,
     tagsMode: 'set', tags: ['preset-tag'], colorMode: 'set', color: '#e53935',
-    iconMode: 'set', icon: 'default', statusMode: 'set', status: '未対応'
+    iconMode: 'set', icon: 'default', statusMode: 'set', status: 'pending'
   });
   job = modules.core.updateDraftItem(job, job.items[0].id, {
     tags: presetApplied.tags, color: presetApplied.color,
@@ -164,7 +165,7 @@ test('GeoJSON 3 valid plus 1 invalid Feature uses the existing pin flow and retr
     sourceLabel: `GeoJSON ${job.items.length}件`,
     closePolicy: 'discard-only',
     timeFieldLabel: 'イベント時刻',
-    completionItemLabel: 'ピン',
+    completionKind: 'pin',
     onClose() {
       geoState.requestToken += 1;
       geoState.job = null;
@@ -258,11 +259,11 @@ test('GeoJSON cancellation waits for two in-flight saves and resume starts only 
 
 test('production GeoJSON preview and mutual exclusion reuse existing flow boundaries', () => {
   assert.match(indexHtml, /function openGeoJsonImportPreview\(job\)/);
-  assert.match(indexHtml, /title:\s*'GeoJSON取込を確認'/);
-  assert.match(indexHtml, /sourceLabel:\s*'GeoJSON '\s*\+\s*job\.items\.length\s*\+\s*'件'/);
+  assert.match(indexHtml, /get title\(\) \{ return DtpI18n\.t\('import\.preview\.geo'/);
+  assert.match(indexHtml, /get sourceLabel\(\) \{ return DtpI18n\.t\('import\.preview\.geojsonCount'.*job\.items\.length/);
   assert.match(indexHtml, /closePolicy:\s*'discard-only'/);
-  assert.match(indexHtml, /timeFieldLabel:\s*'イベント時刻'/);
-  assert.match(indexHtml, /completionItemLabel:\s*'ピン'/);
+  assert.match(indexHtml, /get timeFieldLabel\(\) \{ return DtpI18n\.t\('import\.preview\.event'/);
+  assert.match(indexHtml, /completionKind:\s*'pin'/);
   assert.match(indexHtml, /function openGeoJsonImportPreview[\s\S]{0,2200}ImportPinItemProcessor\.create/);
   assert.match(indexHtml, /function openGeoJsonImportPreview[\s\S]{0,2200}ImportFlowController\.create/);
   assert.match(indexHtml, /function openGeoJsonImportPreview[\s\S]{0,2200}concurrency:\s*2/);
@@ -339,7 +340,7 @@ test('GeoJSON preview handoff atomically clears ownership for every initializati
   });
 });
 
-test('README summarizes GeoJSON Point format, limits, import behavior, and verification', () => {
+test('Japanese guide summarizes GeoJSON Point format, limits, import behavior, and verification', () => {
   assert.match(readme, /GeoJSONピン[^\n]*FeatureCollection[^\n]*Point[^\n]*geometry: null[^\n]*2MB[^\n]*20 Feature/);
   assert.match(readme, /sourceId[^\n]*既存ピンを上書きせず[^\n]*新規ピン/);
   assert.match(readme, /CSV／GeoJSON Pointの1件／20件取込[^\n]*上限超過[^\n]*不正項目削除/);

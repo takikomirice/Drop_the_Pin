@@ -1,4 +1,6 @@
 const { defineConfig, devices } = require('@playwright/test');
+const port = Number(process.env.DTP_BROWSER_PORT || 4173);
+const baseURL = 'http://127.0.0.1:' + port;
 
 module.exports = defineConfig({
   testDir: './tests/browser',
@@ -8,12 +10,12 @@ module.exports = defineConfig({
   reporter: 'line',
   webServer: {
     command: 'node tests/browser/harness-server.js',
-    url: 'http://127.0.0.1:4173/__health',
+    url: baseURL + '/__health',
     reuseExistingServer: false,
     timeout: 30_000
   },
   use: {
-    baseURL: 'http://127.0.0.1:4173',
+    baseURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure'
   },

@@ -1,8 +1,8 @@
+const { vm } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 
@@ -40,6 +40,7 @@ function createReadinessHarness(overrides = {}) {
   const button = { disabled: true };
   const state = {
     initializing: false,
+    permissions: { canCreatePin: true, canManageMap: true },
     editMode: true,
     previewMode: false,
     narrowView: false,
@@ -78,6 +79,7 @@ function createTrackImportReadinessHarness() {
   ].map((id) => [id, { id, disabled: false, textContent: '' }]));
   const state = {
     initializing: true,
+    permissions: { canCreatePin: true, canManageMap: true },
     editMode: true,
     previewMode: false,
     narrowView: false,
@@ -102,6 +104,7 @@ function createTrackImportReadinessHarness() {
   };
   vm.runInNewContext(`
     ${functionSource('canEdit')}
+    ${functionSource('canManageMap')}
     ${functionSource('renderTrackImportBusy')}
     this.api = { renderTrackImportBusy };
   `, context);

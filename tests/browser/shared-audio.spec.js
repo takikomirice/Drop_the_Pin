@@ -1,5 +1,10 @@
 const { test, expect } = require('@playwright/test');
 
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dtp.language', 'ja'));
+});
+
+
 function observeRuntimeErrors(page) {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(String(error && error.message || error)));

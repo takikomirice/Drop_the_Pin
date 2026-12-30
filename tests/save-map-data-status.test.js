@@ -9,7 +9,10 @@ const TEST_EDIT_TOKEN = 'test-edit-token';
 
 function loadApi() {
   const rows = [];
+  const { MAP_HEADERS } = require('./audio-storage-harness');
   const sheet = {
+    getLastColumn: () => MAP_HEADERS.length,
+    getRange: () => ({ getValues: () => [MAP_HEADERS], getFormulas: () => [MAP_HEADERS.map(() => '')] }),
     appendRow(row) { rows.push(row.slice()); }
   };
   const context = {
@@ -19,14 +22,16 @@ function loadApi() {
       getUuid: () => `pin-${rows.length + 1}`,
       formatDate: () => '2026/07/11 12:34:56'
     },
+    LockService: require('./legacy-access-fixture').mutationLocks(),
     CacheService: {
       getScriptCache: () => ({
         get: (key) => key === `EDIT_TOKEN_${TEST_EDIT_TOKEN}` ? '1' : null
       })
     },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ({
-        getSheetByName: (name) => name === 'map_info' ? sheet : null
+        getSheetByName: (name) => name === 'config' ? require('./legacy-access-fixture').legacyConfig() : name === 'map_info' ? sheet : null
       })
     }
   };
@@ -50,7 +55,7 @@ test('saveMapData preserves explicit blank status and defaults only an absent pr
   assert.equal(harness.saveMapData(payload()).ok, true);
 
   assert.equal(harness.rows[0][10], '');
-  assert.equal(harness.rows[1][10], '未対応');
+  assert.equal(harness.rows[1][10], 'pending');
 });
 
 test('saveMapData continues to validate nonblank registration statuses', () => {

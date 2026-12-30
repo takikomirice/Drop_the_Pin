@@ -133,8 +133,9 @@ test('shared route numbers use the identical left-top shoulder badge without hid
 });
 
 test('shared marker geometry and theme-independent glyph styling copy the index rules', () => {
-  const indexCss = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
-  const sharedCss = sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const commonStyle = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8');
+  const indexCss = commonStyle + indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const sharedCss = commonStyle + sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
   const selectors = [
     '.pin-marker-root', '.pin-icon-visual', '.pin-marker-svg',
     '.pin-icon-visual .map-pin-svg', '.pin-icon-visual svg',

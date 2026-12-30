@@ -11,7 +11,11 @@ function loadWorkflow() {
   const end = indexHtml.indexOf('const DrivePhotoImportSourceCore =', start);
   assert.notEqual(start, -1, 'AudioPinImportWorkflow must exist');
   assert.notEqual(end, -1, 'DrivePhotoImportSourceCore boundary must exist');
-  const context = { console, Blob, Uint8Array, Promise };
+  const context = {
+    DtpI18n: require('./shared-i18n-harness')('edit'),
+    PIN_STATUSES: ['pending', 'in_progress', 'done', 'on_hold'],
+    console, Blob, Uint8Array, Promise
+  };
   vm.runInNewContext(`${indexHtml.slice(start, end)}\nglobalThis.__api = AudioPinImportWorkflow;`, context);
   return { api: context.__api, source: indexHtml.slice(start, end) };
 }
@@ -38,7 +42,7 @@ function result() {
 function draftFields(title) {
   return {
     title, description: 'memo', eventAt: '2026-07-22T10:20',
-    color: '#e53935', icon: 'audio', status: '未対応', tags: ['field'],
+    color: '#e53935', icon: 'audio', status: 'pending', tags: ['field'],
     links: ['https://example.com']
   };
 }
@@ -58,11 +62,13 @@ test('start keeps the editor Blob client-only and opens editable Preview with fi
     operation: operation(), sourceFileName: 'Tokyo field.note.MP3', editorResult: result()
   });
 
+  assert.equal('getLocationChoice' in workflow, false);
+  assert.equal('hasPendingDraft' in workflow, false);
   assert.equal(draft.title, 'Tokyo field.note');
   draft.title = '利用者が編集したタイトル';
   assert.deepEqual(calls, [['preview', 'Tokyo field.note']]);
   assert.deepEqual(forbidden, []);
-  assert.equal(workflow.hasPendingDraft(), true);
+  assert.equal(workflow.getDraft(), draft);
   assert.doesNotMatch(source, /readAudioMetadata|readExifGps|geocodeFilename|EXIF/);
 });
 
@@ -86,6 +92,10 @@ test('save requires an explicit map or unplaced choice and is idempotent in the 
   await assert.rejects(workflow.save(draft), (error) => error && error.code === 'AUDIO_LOCATION_REQUIRED');
   assert.equal(gasCalls.length, 0);
   workflow.setLocationChoice({ kind: 'unplaced' });
+  draft.status = '未対応';
+  await assert.rejects(workflow.save(draft), { code: 'AUDIO_IMPORT_DRAFT_INVALID' });
+  assert.equal(gasCalls.length, 0);
+  draft.status = 'pending';
   const [first, second] = await Promise.all([workflow.save(draft), workflow.save(draft)]);
   const third = await workflow.save(draft);
 
@@ -102,7 +112,7 @@ test('save requires an explicit map or unplaced choice and is idempotent in the 
   assert.match(gasCalls[0][1].audioBase64, /^[A-Za-z0-9+/]+={0,2}$/);
   assert.deepEqual(JSON.parse(JSON.stringify(gasCalls[0][1].pin)), {
     title: 'edited', description: 'memo', eventTime: '2026-07-22T10:20',
-    lat: null, lng: null, color: '#e53935', icon: 'audio', status: '未対応',
+    lat: null, lng: null, color: '#e53935', icon: 'audio', status: 'pending',
     tags: ['field'], links: ['https://example.com']
   });
   assert.equal(gasCalls[0][1].__editToken, 'send-only');
@@ -147,7 +157,7 @@ test('response failure retains draft/blob for same-id retry while cancel release
   Object.assign(draft, draftFields('retry'));
   workflow.setLocationChoice({ kind: 'unplaced' });
   await assert.rejects(workflow.save(draft));
-  assert.equal(workflow.hasPendingDraft(), true);
+  assert.equal(workflow.getDraft(), draft);
   assert.equal(releases, 0);
   await workflow.retry();
   assert.equal(payloads.length, 2);
@@ -163,7 +173,7 @@ test('cleanup warning remains a successful save and cancel before save releases 
   const workflow = api.create({
     callGAS: async () => ({
       ok: true, pin: { id: 'pin-cleanup' }, cleanupRequired: true,
-      warning: '元音声の整理を再試行してください。'
+      warning: 'private provider detail'
     }),
     onCleanupWarning: (message) => warnings.push(message),
     releaseEditorResult: () => { releases += 1; }
@@ -173,7 +183,7 @@ test('cleanup warning remains a successful save and cancel before save releases 
   workflow.setLocationChoice({ kind: 'unplaced' });
   const response = await workflow.save(draft);
   assert.equal(response.ok, true);
-  assert.deepEqual(warnings, ['元音声の整理を再試行してください。']);
+  assert.deepEqual(warnings, [require('./shared-i18n-harness')('edit').t('edit.audio.import.cleanup')]);
   assert.equal(releases, 1);
 
   draft = workflow.start({ operation: operation({ jobId: 'audio-job-2', idempotencyKey: 'audio-job-2:audio-item-1' }), sourceFileName: 'cancel.wav', editorResult: result() });
@@ -222,9 +232,9 @@ test('valid save commits before fallible observers and releases the editor resul
   assert.equal(replay, response);
   assert.equal(gasCalls, 1);
   assert.equal(savedCalls, 1);
-  assert.equal(warningCalls, 0, 'a throwing warning getter is isolated before callback dispatch');
+  assert.equal(warningCalls, 1, 'the localized notification does not depend on the provider warning getter');
   assert.equal(releases, 1);
-  assert.equal(workflow.hasPendingDraft(), false);
+  assert.equal(workflow.getDraft(), null);
 });
 
 test('a malformed pin id remains a genuine save failure and retains the draft for retry', async () => {
@@ -239,7 +249,7 @@ test('a malformed pin id remains a genuine save failure and retains the draft fo
   workflow.setLocationChoice({ kind: 'unplaced' });
 
   await assert.rejects(workflow.save(draft));
-  assert.equal(workflow.hasPendingDraft(), true);
+  assert.equal(workflow.getDraft(), draft);
   assert.equal(releases, 0);
 });
 
@@ -282,6 +292,6 @@ test('committed save observes and catches rejected callback thenables without aw
   assert.equal(saved, response);
   assert.deepEqual(observed.sort(), ['saved', 'warning']);
   assert.equal(releaseThenReads, 1);
-  assert.equal(workflow.hasPendingDraft(), false);
+  assert.equal(workflow.getDraft(), null);
   assert.equal(await workflow.save(draft), response);
 });

@@ -1,11 +1,11 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 
 function extractFunction(source, name) {
   const functionStart = source.indexOf(`function ${name}(`);
@@ -77,6 +77,7 @@ function createHarness(options = {}) {
     Date,
     console: { error() {} },
     state,
+    canChangeSettings: () => options.hasEditToken !== false && state.editMode && !state.shareMode,
     canEdit: () => options.hasEditToken !== false && state.editMode && !state.shareMode,
     getPinById: (pinId) => state.pins.find((pin) => pin.id === pinId) || null,
     withEditToken: (payload) => ({ ...payload, __editToken: 'test-token' }),

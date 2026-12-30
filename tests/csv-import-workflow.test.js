@@ -43,10 +43,11 @@ function loadModules() {
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935', label: '赤' }],
     PIN_ICONS: [{ id: 'default', label: '標準' }],
-    PIN_STATUSES: ['未対応', '対応中', '完了', '保留'],
+    PIN_STATUSES: ['pending', 'in_progress', 'done', 'on_hold'],
     URL,
     crypto: { randomUUID: (() => { let id = 0; return () => `uuid-${++id}`; })() }
   };
+  context.DtpI18n = require('./import-i18n-harness')('ja');
   vm.createContext(context);
   vm.runInContext(
     `${indexHtml.slice(start, end)}\n`
@@ -92,7 +93,7 @@ test('CSV 3 valid plus 1 invalid row registers only valid rows and retries respo
   const presetApplied = modules.presets.apply(job.items[0], {
     presetId: 'preset-1', name: 'CSV preset', enabled: true, orderIndex: 0,
     tagsMode: 'set', tags: ['preset-tag'], colorMode: 'set', color: '#e53935',
-    iconMode: 'set', icon: 'default', statusMode: 'set', status: '未対応'
+    iconMode: 'set', icon: 'default', statusMode: 'set', status: 'pending'
   });
   job = modules.core.updateDraftItem(job, job.items[0].id, {
     tags: presetApplied.tags, color: presetApplied.color,
@@ -134,7 +135,7 @@ test('CSV 3 valid plus 1 invalid row registers only valid rows and retries respo
   controller.open({
     job,
     closePolicy: 'discard-only',
-    completionItemLabel: 'ピン',
+    completionKind: 'pin',
     onClose() {
       csvState.requestToken += 1;
       csvState.job = null;

@@ -5,7 +5,8 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const sharedHtml = fs.readFileSync(path.resolve(__dirname, '..', 'shared.html'), 'utf8');
-const css = sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 const mainScriptStart = sharedHtml.lastIndexOf('<script>', sharedHtml.indexOf('const SHARED_DEFAULT_COLOR'));
 const bodyMarkup = sharedHtml.slice(sharedHtml.indexOf('<body'), mainScriptStart)
   .replace(/<script(?:\s[^>]*)?>[\s\S]*?<\/script>/gi, '');
@@ -160,16 +161,17 @@ test('help and detail dialogs expose complete labelled read-only dialog markup',
 test('help and detail use index ghost close controls with 44px targets', () => {
   const helpClose = bodyMarkup.match(/<button\b[^>]*id="shared-help-close"[^>]*>[\s\S]*?<\/button>/);
   assert.ok(helpClose);
+  assert.equal(require('./shared-i18n-harness')().t('shared.close'), '閉じる');
   assert.match(helpClose[0], /class="ghost-btn"/);
-  assert.match(helpClose[0], /title="閉じる"/);
+  assert.match(helpClose[0], /data-i18n-title="shared.close" title="Close"/);
   assert.match(helpClose[0], /data-shared-initial-focus/);
-  assert.match(helpClose[0], />閉じる<\/button>/);
+  assert.match(helpClose[0], /data-i18n="shared.close">Close<\/button>/);
 
   const detailClose = bodyMarkup.match(/<button\b[^>]*id="shared-detail-close"[^>]*>[\s\S]*?<\/button>/);
   assert.ok(detailClose);
   assert.match(detailClose[0], /class="ghost-btn"/);
   assert.match(detailClose[0], /data-shared-initial-focus/);
-  assert.match(detailClose[0], />閉じる<\/button>/);
+  assert.match(detailClose[0], /data-i18n="shared.close">Close<\/button>/);
   assert.match(css, /\.ghost-btn\s*\{[^}]*min-height:\s*44px/);
 });
 
@@ -257,10 +259,13 @@ test('surface helpers avoid duplicate records and global listeners', () => {
 });
 
 test('pin detail remains read-only and keeps protected photos plus route context', () => {
-  const detail = functionSource('openSharedDetail');
+  const open = functionSource('openSharedDetail');
+  assert.match(open, /renderSharedDetailText\(pin\)/);
+  const detail = open + functionSource('renderSharedDetailText');
   assert.doesNotMatch(detail, /sharedPinListIconMarkup|shared-detail-icon|shared-detail-pin-icon/);
   assert.doesNotMatch(bodyMarkup, /id="shared-detail-icon"|class="shared-detail-pin-icon"/);
-  assert.match(detail, /pin\.status/);
+  assert.doesNotMatch(detail, /pin\.status/);
+  assert.doesNotMatch(functionSource('renderSharedPinTimeRows'), /pin\.updatedAt/);
   assert.match(detail, /getSharedPinRouteLabels\(pin\.id\)/);
   assert.match(bodyMarkup, /id="shared-detail-image" class="photo-fit-cover protected-photo" draggable="false"/);
   assert.match(detail, /getElementById\('shared-detail-image'\)/);

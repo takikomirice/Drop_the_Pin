@@ -50,6 +50,22 @@ async function flush() {
   await Promise.resolve();
 }
 
+test('read-only modes reject trimming before initializing the editor', async () => {
+  let initialized = false;
+  const context = {
+    canEdit: () => false,
+    window: { HemisphereAudioEditor: {
+      init() { initialized = true; }, loadFile() { return { mode: 'error' }; },
+      setResultHandler() {}, setDestroyHandler() {}, setImportMode() {}
+    } },
+    state: { audioImport: {} }
+  };
+  vm.runInNewContext(functionSource(indexHtml, 'openAudioImportEditor'), context);
+  await assert.rejects(context.openAudioImportEditor({ name: 'voice.mp3' }), /unavailable/);
+  assert.equal(initialized, false);
+  assert.deepEqual(context.state.audioImport, {});
+});
+
 test('production editor Promise rejects exactly once on native destroy and restores editor mode', async () => {
   const calls = [];
   let destroyHandler = null;
@@ -62,6 +78,7 @@ test('production editor Promise rejects exactly once on native destroy and resto
     setImportMode(value) { calls.push(['mode', value]); }
   };
   const context = {
+    canEdit: () => true,
     window: { HemisphereAudioEditor: editor },
     state: { audioImport: { editorReject: null } },
     Promise,
@@ -115,6 +132,7 @@ test('post-result native destroy keeps ownership until async validation rejects 
     }
   };
   const context = {
+    DtpI18n: require('./shared-i18n-harness')('edit'),
     console,
     Blob,
     Uint8Array,
@@ -123,6 +141,7 @@ test('post-result native destroy keeps ownership until async validation rejects 
     Error,
     Number,
     Object,
+    canEdit: () => true,
     window: { HemisphereAudioEditor: editor },
     state: { audioImport: { editorReject: null, editorDisarm: null, processor: null } }
   };
@@ -164,7 +183,7 @@ test('post-result native destroy keeps ownership until async validation rejects 
   assert.equal(outcome.value, undefined);
   assert.equal(audit.finishes, 0);
   assert.equal(audit.editorReleases, 1);
-  assert.equal(processor.getResult(), null);
+  assert.equal(processor.release(), false);
 });
 
 test('successful finish disarms editor cancellation immediately before programmatic destroy', async () => {
@@ -196,7 +215,8 @@ test('dismissing a Drive audio editor closes the picker before returning to the 
         editorReject: null
       }
     },
-    window: {},
+    window: { HemisphereAudioEditor: { getState: () => ({ totalDuration: 0 }) } },
+    getOverlayOpenRecord: () => ({ id: 'audio-editor-overlay' }),
     closeOverlay(id, options) {
       order.push(['close', id, options && options.restoreFocus]);
     },
@@ -228,6 +248,7 @@ test('Drive list request can be cancelled and its late success cannot repopulate
   };
   const context = {
     state,
+    canChangeSettings() { return true; },
     canStartAddAction() { return true; },
     closeOverlay() {},
     openOverlay(id) { audit.opens.push(id); },
@@ -349,12 +370,14 @@ test('Drive radio change preserves the focused node instead of rebuilding the li
     };
   }
   const state = {
+    pinAudioAttach: {},
     audioImport: {
       driveItems: [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }],
       driveSelectedId: '', driveLoading: false
     }
   };
   const context = {
+    DtpI18n: require('./shared-i18n-harness')('edit', 'en'),
     state,
     document: {
       getElementById(id) {
@@ -367,6 +390,7 @@ test('Drive radio change preserves the focused node instead of rebuilding the li
   };
   vm.runInNewContext(`${functionSource(indexHtml, 'renderAudioDriveImportItems')}; this.render = renderAudioDriveImportItems;`, context);
   context.render();
+  assert.equal(status.textContent, 'Choose one audio file.');
   const firstInput = Array.from(listeners.keys())[0];
   listeners.get(firstInput).handler();
 

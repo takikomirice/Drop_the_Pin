@@ -5,8 +5,9 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8');
-const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8')
+  .replace('<?!= commonStyle ?>', () => fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8'));
+const readme = fs.readFileSync(path.join(root, 'docs/guide.ja.md'), 'utf8');
 
 function bodyMarkupBeforeScript(source) {
   const bodyStart = source.indexOf('<body');
@@ -52,9 +53,19 @@ test('shared view exposes keyboard and in-panel loading empty error states', () 
   assert.match(sharedHtml, /item\.setAttribute\('aria-label'/);
   assert.doesNotMatch(sharedHtml, /item\.setAttribute\('role',\s*'button'\)/);
   assert.doesNotMatch(sharedHtml, /item\.addEventListener\('keydown'/);
-  assert.match(sharedHtml, /共有リンクを読み込んでいます/);
-  assert.match(sharedHtml, /公開されているルートはありません/);
-  assert.match(sharedHtml, /ピンを表示できません/);
+  assert.match(sharedHtml, /state\.status === 'ready' \? DtpI18n\.t\('shared\.noRoutes'\)/);
+  assert.match(sharedHtml, /list\.firstChild\.textContent = DtpI18n\.t\(state\.status === 'loading' \? 'shared\.loading' : 'shared\.pinError'\)/);
+  const pageLanguage = require('./shared-i18n-harness');
+  const ja = pageLanguage('shared', 'ja');
+  const en = pageLanguage('shared', 'en');
+  for (const [id, japanese, english] of [
+    ['shared.loading', '共有リンクを読み込んでいます...', 'Loading shared map…'],
+    ['shared.noRoutes', '公開されているルートはありません。', 'No routes have been shared.'],
+    ['shared.pinError', 'ピンを表示できません。', 'Could not display pins.']
+  ]) {
+    assert.equal(ja.t(id), japanese);
+    assert.equal(en.t(id), english);
+  }
   assert.match(sharedHtml, /id="shared-mobile-pins-tab"[\s\S]{0,180}aria-controls="shared-pin-section"/);
   assert.match(sharedHtml, /id="shared-mobile-routes-tab"[\s\S]{0,180}aria-controls="shared-route-section"/);
 });
@@ -66,7 +77,7 @@ test('viewing markup stays free of edit affordances design notes and internal re
   assert.doesNotMatch(indexHtml, /maximum-scale/);
 });
 
-test('README describes current typed route sharing without stale unsupported claims', () => {
+test('Japanese guide describes current typed route sharing without stale unsupported claims', () => {
   assert.match(readme, /ピンルート、GPXルート、GeoJSONルート/);
   assert.doesNotMatch(readme, /保存済みGPXトラックはshared viewへ公開せず/);
   assert.doesNotMatch(readme, /shared viewのトラック表示は未対応/);

@@ -1,9 +1,10 @@
+const { labelsIn, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function functionBody(name) {
   const start = indexHtml.indexOf(`function ${name}`);
@@ -56,14 +57,16 @@ test('photo selection exposes its unavailable state with native disabled control
 test('color and icon buttons expose readable labels and synchronized pressed state', () => {
   const palette = functionBody('renderColorPaletteButtons');
   assert.match(palette, /button\.type = 'button'/);
-  assert.match(palette, /button\.setAttribute\('aria-label', color\.label\)/);
+  assert.match(palette, /button\.title = color\.csvName \? DtpI18n\.t\(labelId\) : color\.label/);
+  assert.match(palette, /button\.setAttribute\('aria-label', button\.title\)/);
   assert.match(palette, /button\.setAttribute\('aria-pressed', String\(isSelected\)\)/);
   assert.match(palette, /button\.style\.backgroundColor = color\.hex/);
   assert.match(palette, /button\.disabled = disabled/);
 
   const picker = functionBody('renderIconPickerButtons');
   assert.match(picker, /button\.type = 'button'/);
-  assert.match(picker, /button\.setAttribute\('aria-label', icon\.label\)/);
+  assert.match(picker, /button\.title = DtpI18n\.t\(labelId\)/);
+  assert.match(picker, /button\.setAttribute\('aria-label', button\.title\)/);
   assert.match(picker, /button\.setAttribute\('aria-pressed', String\(isSelected\)\)/);
   assert.match(picker, /button\.disabled = disabled/);
 
@@ -103,15 +106,15 @@ test('preset drag handle remains a labeled button with a 44px touch target', () 
   const render = functionBody('renderInputPresetList');
   assert.match(render, /dragHandle\.type = 'button'/);
   assert.match(render, /dragHandle\.innerHTML = '[^']*action-icon-sort/);
-  assert.match(render, /dragHandle\.setAttribute\('aria-label', '並べ替え'\)/);
+  assert.match(labelsIn(render), /dragHandle\.setAttribute\('aria-label', '並べ替え'\)/);
   assert.match(render, /dragHandle\.disabled = controlsDisabled/);
   assert.match(render, /row\.appendChild\(main\);[\s\S]*row\.appendChild\(dragHandle\);/);
   assert.match(indexHtml, /\.input-preset-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\) 44px;/s);
   assert.match(indexHtml, /\.input-preset-drag-handle\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
   assert.match(indexHtml, /\.input-preset-actions button\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
   assert.match(indexHtml, /handle:\s*'\.input-preset-drag-handle'/);
-  assert.match(render, /'プリセットを上へ移動'/);
-  assert.match(render, /'プリセットを下へ移動'/);
+  assert.match(labelsIn(render), /'プリセットを上へ移動'/);
+  assert.match(labelsIn(render), /'プリセットを下へ移動'/);
 });
 
 test('preset rows use an unframed grip and compact single-line summary', () => {

@@ -10,6 +10,7 @@ function loadModules() {
   const start = indexHtml.indexOf('const InputPresetApplyCore = (function(');
   const end = indexHtml.indexOf('    const state = {', start);
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     console,
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#2196f3', label: '青' }],

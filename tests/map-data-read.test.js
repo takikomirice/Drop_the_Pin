@@ -202,7 +202,9 @@ function createHarness(options = {}) {
     });
   });
 
+  if (!sheets.config) sheets.config = createSheet('config', [['key', 'value'], ['EDIT_KEY', 'synthetic']], audit);
   const spreadsheet = {
+    getSheets: () => Object.values(sheets),
     getSheetByName(name) {
       return sheets[name] || null;
     },
@@ -237,9 +239,10 @@ function createHarness(options = {}) {
         releaseLock() {}
       })
     },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => spreadsheet,
-      getUi: () => ({ alert() {}, ButtonSet: { OK: 'OK' } })
+      getUi: () => ({ alert() { return 'YES'; }, Button: { YES: 'YES' }, ButtonSet: { OK: 'OK', YES_NO: 'YES_NO' } })
     },
     DriveApp: {
       getFileById(fileId) {
@@ -265,6 +268,7 @@ function createHarness(options = {}) {
   vm.runInNewContext(`${codeJs}
 globalThis.__mapReadApi = {
   PinData,
+  bulkUpdatePinStatus,
   getMapData,
   findPinRowIndex_,
   setupSheet,
@@ -301,6 +305,14 @@ function withEditToken(payload = {}) {
   return { ...payload, __editToken: TEST_EDIT_TOKEN };
 }
 
+test('PinData does not publish unused search or spreadsheet selection helpers', () => {
+  const { api } = createHarness();
+  const retired = ['normalizeSearchText', 'chooseSpreadsheetId'];
+  for (const data of [api.PinData, require('../Code.js').PinData]) {
+    assert.deepEqual(retired.filter(name => name in data), []);
+  }
+});
+
 test('getMapData reads photo-less and photo pins without Drive metadata calls', () => {
   const { api, audit } = createHarness();
 
@@ -325,7 +337,6 @@ test('setupSheet appends only P1 and preserves legacy map_info cells', () => {
   const legacyRow = pinRow({ id: 'legacy-pin' }).slice(0, 15);
   legacyRow[2] = 'computed-description';
   const legacyFormulas = [legacyHeaders.map(() => ''), legacyRow.map(() => '')];
-  legacyFormulas[0][14] = '="アイコン"';
   legacyFormulas[1][2] = '=FORMULA_PRESERVED';
   const { api, audit, sheets } = createHarness({
     sheets: { map_info: [legacyHeaders, legacyRow] },
@@ -338,7 +349,7 @@ test('setupSheet appends only P1 and preserves legacy map_info cells', () => {
 
   assert.deepEqual(sheets.map_info.rows[0], MAP_INFO_HEADERS);
   assert.deepEqual(sheets.map_info.rows[1], legacyRow);
-  assert.equal(sheets.map_info.formulas[0][14], '="アイコン"');
+  assert.equal(sheets.map_info.formulas[0][14], '');
   assert.equal(sheets.map_info.formulas[1][2], '=FORMULA_PRESERVED');
   assert.deepEqual(audit.columnInserts, [{ sheet: 'map_info', after: 15, count: 1 }]);
   assert.deepEqual(
@@ -353,6 +364,19 @@ test('setupSheet appends only P1 and preserves legacy map_info cells', () => {
   existing.api.setupSheet();
   assert.equal(existing.sheets.map_info.rows[0][15], 'existing-audio-header');
   assert.deepEqual(existing.sheets.map_info.rows[1], rowWithExistingAudio);
+  assert.deepEqual(existing.audit.writes, []);
+
+  legacyFormulas[0][14] = '="アイコン"';
+  const computed = createHarness({
+    sheets: { map_info: [legacyHeaders, legacyRow] },
+    sheetMaxColumns: { map_info: 15 },
+    sheetFormulas: { map_info: legacyFormulas }
+  });
+  computed.api.setupSheet();
+  assert.deepEqual(computed.sheets.map_info.rows, [legacyHeaders, legacyRow]);
+  assert.deepEqual(computed.sheets.map_info.formulas, legacyFormulas);
+  assert.deepEqual(computed.audit.writes, []);
+  assert.deepEqual(computed.audit.columnInserts, []);
 });
 
 test('setupSheet preserves a P1 formula that evaluates to an empty string', () => {
@@ -395,6 +419,18 @@ test('findPinRowIndex_ reads only column I and preserves header-inclusive indexe
   );
 });
 
+test('a pin named like the new id header remains editable after header migration', () => {
+  const { api, sheets } = createHarness();
+  const map = sheets.map_info;
+  map.rows[0] = [
+    'timestamp', 'title', 'description', 'latitude', 'longitude', 'pinColor', 'fileId', 'imageUrl',
+    'id', 'referenceUrls', 'status', 'tags', 'eventAt', 'updatedAt', 'icon', 'audioId'
+  ];
+  assert.equal(api.findPinRowIndex_(map, 'id'), 0);
+  map.rows[1][8] = 'id';
+  assert.equal(api.findPinRowIndex_(map, 'id'), 1);
+});
+
 test('pin mutations reject the header index while preserving the row-index contract', () => {
   const { api, sheets } = createHarness();
   const originalHeader = sheets.map_info.rows[0].slice();
@@ -406,15 +442,19 @@ test('pin mutations reject the header index while preserving the row-index contr
   ['updatePinDetails', 'movePin', 'unplacePin'].forEach((name) => {
     assert.match(sourceFunctionBody(codeJs, name), /rowIndex < 1/);
   });
-  const deletePinBody = sourceFunctionBody(codeJs, 'deletePin');
+  assert.match(sourceFunctionBody(codeJs, 'deletePin'), /withPinOperation_.*deletePinRequest_/);
+  const deletePinBody = sourceFunctionBody(codeJs, 'deletePinRequest_');
   assert.match(deletePinBody, /buildPinDeleteSnapshots_\(rows, \[data\.id\]\)/);
   assert.match(deletePinBody, /indexCurrentPinDeleteRows_\(currentRows\)/);
   assert.match(deletePinBody, /current\.fileId !== snapshot\.fileId/);
   assert.match(deletePinBody, /sheet\.deleteRow\(current\.rowNumber\)/);
-  const bulkStatusBody = sourceFunctionBody(codeJs, 'bulkUpdatePinStatus');
-  assert.match(bulkStatusBody, /new Set\(data\.ids\)/);
-  assert.match(bulkStatusBody, /for \(var rowIndex = 1;/);
-  const bulkDeleteBody = sourceFunctionBody(codeJs, 'bulkDeletePins');
+  const bulkStatus = api.bulkUpdatePinStatus(withEditToken({
+    ids: ['ID'], versions: [{ id: 'ID', expectedUpdatedAt: originalHeader[13] }], status: '完了'
+  }));
+  assert.equal(bulkStatus.ok, false);
+  assert.deepEqual(sheets.map_info.rows[0], originalHeader);
+  assert.match(sourceFunctionBody(codeJs, 'bulkDeletePins'), /withPinOperation_.*bulkDeletePinsRequest_/);
+  const bulkDeleteBody = sourceFunctionBody(codeJs, 'bulkDeletePinsRequest_');
   assert.match(bulkDeleteBody, /buildPinDeleteSnapshots_\(rows, data\.ids\)/);
   assert.match(bulkDeleteBody, /indexCurrentPinDeleteRows_\(currentRows\)/);
   assert.match(bulkDeleteBody, /current\.fileId !== snapshot\.fileId/);
@@ -426,8 +466,8 @@ test('getPinDriveMeta requires edit access and a registered pinId', () => {
   const { api, audit } = createHarness();
   assert.equal(typeof api.getPinDriveMeta, 'function');
 
-  assert.throws(() => api.getPinDriveMeta({ pinId: 'pin-photo' }), /編集権限/);
-  assert.throws(() => api.getPinDriveMeta({ pinId: 'pin-photo', __editToken: 'invalid' }), /編集権限/);
+  assert.throws(() => api.getPinDriveMeta({ pinId: 'pin-photo' }), /EDIT_ACCESS_DENIED/);
+  assert.throws(() => api.getPinDriveMeta({ pinId: 'pin-photo', __editToken: 'invalid' }), /EDIT_ACCESS_DENIED/);
   assert.deepEqual(audit.driveFileIds, []);
   assert.deepEqual(sameRealm(api.getPinDriveMeta(withEditToken({}))), {
     ok: false,
@@ -479,7 +519,7 @@ test('getPinDriveMeta resolves pinId and fileId from one header-excluded G:I sna
       'different-file': { parentId: 'different-parent' }
     },
     afterGetValues(range, sheet) {
-      if (rowsChanged || range.sheet !== 'map_info') return;
+      if (rowsChanged || range.sheet !== 'map_info' || range.row !== 2) return;
       rowsChanged = true;
       sheet.rows.splice(1, 1);
     }
@@ -497,7 +537,9 @@ test('getPinDriveMeta resolves pinId and fileId from one header-excluded G:I sna
   assert.deepEqual(audit.driveFileIds, ['registered-file']);
   assert.deepEqual(
     audit.rangeReads,
-    [{ sheet: 'map_info', row: 2, column: 7, numRows: 3, numColumns: 3 }]
+    [{ sheet: 'config', row: 2, column: 1, numRows: 1, numColumns: 2 },
+      { sheet: 'map_info', row: 1, column: 1, numRows: 1, numColumns: 16 },
+      { sheet: 'map_info', row: 2, column: 7, numRows: 3, numColumns: 3 }]
   );
 });
 
@@ -519,7 +561,7 @@ test('updatePinDetails does not resolve Drive metadata for its response', () => 
   sheets.route_pins = createSheet('route_pins', [['routeId', 'pinId', 'pinOrder', 'createdAt', 'updatedAt']], audit);
 
   const result = sameRealm(api.updatePinDetails(withEditToken({
-    id: 'pin-photo',
+    id: 'pin-photo', expectedUpdatedAt: '',
     title: 'Updated photo pin',
     description: '',
     color: '#e53935',
@@ -535,7 +577,7 @@ test('updatePinDetails does not resolve Drive metadata for its response', () => 
   assert.deepEqual(audit.driveFileIds, []);
 });
 
-test('normal reads after setupSheet do not inspect or rewrite sheet headers', () => {
+test('normal reads after setupSheet verify the map layout without rewriting any headers', () => {
   const { api, audit, sheets } = createHarness({ sheets: {} });
 
   api.setupSheet();
@@ -551,7 +593,8 @@ test('normal reads after setupSheet do not inspect or rewrite sheet headers', ()
   api.listShareLinks(withEditToken());
 
   assert.deepEqual(audit.writes, []);
-  assert.equal(audit.rangeReads.some((entry) => entry.row === 1 && entry.column === 1), false);
+  assert.deepEqual(audit.rangeReads.filter(entry => entry.row === 1 && entry.column === 1),
+    [{ sheet: 'map_info', row: 1, column: 1, numRows: 1, numColumns: 16 }]);
 });
 
 test('normal sheet openers fail clearly when setupSheet has not created a required sheet', () => {

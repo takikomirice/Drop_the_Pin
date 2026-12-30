@@ -1,11 +1,11 @@
+const { labelsIn, vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8');
 const indexCss = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 const sharedCss = sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
@@ -247,6 +247,7 @@ function createViewerHarness(source, shared) {
   const calls = { open: 0, close: 0, create: 0, revoke: 0 };
   const stateName = shared ? 'sharedPhotoViewerState' : 'photoViewerState';
   const context = {
+    DtpI18n: require('./shared-i18n-harness')(shared ? 'shared' : 'edit'),
     document: { getElementById(id) { return elements[id] || null; } },
     URL: {
       createObjectURL() { calls.create += 1; return 'blob:unexpected'; },
@@ -272,6 +273,13 @@ function createViewerHarness(source, shared) {
     `close${prefix}PhotoViewer`, `close${prefix}PhotoViewerForTrigger`,
     `bind${prefix}PhotoViewerTrigger`
   ];
+  if (shared) {
+    context.state = { token: 'synthetic', status: 'ready', pins: [
+      { id: 'shared-first', imageUrl: 'blob:first' },
+      { id: 'shared-second', imageUrl: 'https://example.test/second.jpg' }
+    ] };
+    names.push('sharedPhotoAllowed');
+  }
   names.forEach((name) => {
     context[name] = vm.runInNewContext(`(${functionSource(source, name)})`, context);
   });
@@ -285,6 +293,8 @@ function createViewerHarness(source, shared) {
       const trigger = fakeElement(id, 'button');
       const image = fakeElement(`${id}-image`, 'img');
       trigger.image = image;
+      trigger.isConnected = true;
+      trigger.closest = () => ({ dataset: { pinId: id } });
       return { trigger, image };
     },
     lowerPrefix
@@ -358,14 +368,14 @@ test('edit pin detail lazily loads authenticated photo bytes and never embeds th
     /withGAS\('getPinPhotoData',\s*withEditToken\(\{\s*pinId:/
   );
   const rendererSource = functionSource(indexHtml, 'renderPinPhotoLoaderState');
-  assert.match(rendererSource, /写真を読み込み中…/);
-  assert.match(rendererSource, /写真を表示できませんでした/);
+  assert.match(labelsIn(rendererSource), /写真を読み込み中…/);
+  assert.match(labelsIn(rendererSource), /写真を表示できませんでした/);
   assert.match(rendererSource, /sourceUrl:\s*view\.objectUrl/);
 
   const openSource = functionSource(indexHtml, 'openPinDetail');
   assert.doesNotMatch(openSource, /sourceUrl:\s*pin\.imageUrl/);
   assert.match(openSource, /hasEditToken\s*&&\s*hasPhoto/);
-  assert.match(openSource, /pinPhotoLoader\.open\(\s*pin\.id,\s*photoTitle\s*\)/);
+  assert.match(openSource, /pinPhotoLoader\.open\(\s*pin\.id,\s*photoTitle,\s*pin\s*\)/);
   assert.ok(
     openSource.indexOf("openOverlay('pin-detail-overlay')") < openSource.indexOf('pinPhotoLoader.open'),
     'photo fetch starts only after the detail is opened'

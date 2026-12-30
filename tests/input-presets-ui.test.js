@@ -1,10 +1,10 @@
+const { labelsIn, vm, markup } = require('./index-language').indexLanguage('ja');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'));
 const sharedHtml = fs.readFileSync(path.join(__dirname, '..', 'shared.html'), 'utf8');
 
 function functionSource(source, name) {
@@ -116,9 +116,9 @@ test('preset list builds user content with textContent and exposes all managemen
     'プリセットを編集', 'プリセットを複製', 'プリセットを有効にする',
     'プリセットを無効にする', 'プリセットを上へ移動',
     'プリセットを下へ移動', 'プリセットを削除'
-  ]) assert.ok(source.includes(`'${label}'`), label);
-  assert.match(source, /dragHandle\.title = '並べ替え'/);
-  assert.match(source, /dragHandle\.setAttribute\('aria-label', '並べ替え'\)/);
+  ]) assert.ok(labelsIn(source).includes(`'${label}'`), label);
+  assert.match(labelsIn(source), /dragHandle\.title = '並べ替え'/);
+  assert.match(labelsIn(source), /dragHandle\.setAttribute\('aria-label', '並べ替え'\)/);
   assert.doesNotMatch(source, /preset\.name[^;\n]*innerHTML|preset\.tags[^;\n]*innerHTML/);
 });
 
@@ -189,7 +189,7 @@ test('duplicate copies values but never identity or timestamps', () => {
     iconMode: 'set', icon: 'nature', statusMode: 'clear', status: null,
     createdAt: 'created', updatedAt: 'updated'
   });`, context);
-  assert.equal(context.copy.name, '植物 のコピー');
+  assert.equal(context.copy.name, '植物 (copy)');
   assert.equal(Object.hasOwn(context.copy, 'presetId'), false);
   assert.equal(Object.hasOwn(context.copy, 'createdAt'), false);
   assert.equal(Object.hasOwn(context.copy, 'updatedAt'), false);
@@ -230,10 +230,15 @@ test('editor mode controls reject no-op and reuse existing color and icon defini
   assert.doesNotMatch(indexHtml, /INPUT_PRESET_(?:COLOR|ICON)_LABELS/);
   const palette = body('renderColorPaletteButtons');
   const picker = body('renderIconPickerButtons');
-  assert.match(palette, /button\.title = color\.label/);
-  assert.match(palette, /setAttribute\('aria-label', color\.label\)/);
-  assert.match(picker, /button\.title = icon\.label/);
-  assert.match(picker, /setAttribute\('aria-label', icon\.label\)/);
+  assert.match(palette, /const labelId = 'import\.palette\.' \+ String\(color\.csvName \|\| ''\)\.replace\('-', '_'\)/);
+  assert.match(palette, /button\.title = color\.csvName \? DtpI18n\.t\(labelId\) : color\.label/);
+  assert.match(picker, /const labelId = 'import\.palette\.' \+ icon\.id/);
+  assert.match(picker, /button\.title = DtpI18n\.t\(labelId\)/);
+  for (const buttons of [palette, picker]) {
+    assert.match(buttons, /button\.setAttribute\('aria-label', button\.title\)/);
+    assert.match(buttons, /button\.dataset\.i18nTitle = labelId/);
+    assert.match(buttons, /button\.dataset\.i18nAriaLabel = labelId/);
+  }
 });
 
 test('dependent editor fields are visible and enabled only for set mode and restore focus safely', () => {
@@ -372,8 +377,8 @@ test('reordering supports Sortable and buttons and rolls back only on failure', 
   assert.match(persist, /previousItems/);
   assert.match(persist, /state\.inputPresets\.items = previousItems/);
   assert.match(persist, /result\.presets/);
-  assert.match(body('renderInputPresetList'), /上へ/);
-  assert.match(body('renderInputPresetList'), /下へ/);
+  assert.match(labelsIn(body('renderInputPresetList')), /上へ/);
+  assert.match(labelsIn(body('renderInputPresetList')), /下へ/);
 });
 
 test('busy state blocks duplicate operations and closing while errors stay text-safe', () => {

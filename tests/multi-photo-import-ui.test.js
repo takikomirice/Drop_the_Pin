@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
+const { indexLanguage } = require('./index-language');
+const { vm } = indexLanguage('ja');
 
 const root = path.resolve(__dirname, '..');
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -32,8 +33,14 @@ test('production UI adds a separate edit-only multi-photo input without changing
     assert.ok(multi.includes(value), value);
   }
   assert.equal(multi.includes('image/gif'), false);
-  assert.match(indexHtml, /id="multi-photo-button"[\s\S]*?add-menu-choice-title">端末から写真を取込</);
-  assert.match(indexHtml, /1〜20枚を共通フローで登録/);
+  for (const [language, title, hint] of [
+    ['ja', '端末から写真を取込', '1〜20枚を共通フローで登録'],
+    ['en', 'Import photos from device', 'Register 1–20 photos together']
+  ]) {
+    const button = indexLanguage(language).markup(indexHtml).match(/id="multi-photo-button"[\s\S]*?<\/button>/)[0];
+    assert.ok(button.includes('<span class="add-menu-choice-title">' + title + '</span>'));
+    assert.ok(button.includes('<span class="add-menu-choice-description">' + hint + '</span>'));
+  }
   assert.match(indexHtml, /body:not\(\.has-edit-token\) #multi-photo-button/);
   assert.match(indexHtml, /body:not\(\.edit-mode\) #multi-photo-button/);
 });
@@ -103,7 +110,7 @@ test('selection guard protects single-photo resources and snapshots only approve
   );
   const snapshot = context.snapshot();
   assert.deepEqual(JSON.parse(JSON.stringify(snapshot)), {
-    tags: [], color: '#e53935', icon: 'photo', status: '未対応',
+    tags: [], color: '#e53935', icon: 'photo', status: 'pending',
     targetFolderId: 'folder-snapshot'
   });
   assert.equal(Object.prototype.hasOwnProperty.call(snapshot, 'title'), false);
@@ -126,6 +133,7 @@ test('target folder navigation commits the ID and label only after a validated r
     loading: false, requestToken: 0
   };
   const context = {
+    canChangeSettings: () => true,
     uploadFolderState,
     state: { appSettings: { rootFolderId: 'root-folder', rootFolderUrl: 'root-url' } },
     document: {

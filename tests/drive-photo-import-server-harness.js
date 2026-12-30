@@ -152,23 +152,12 @@ function createHarness(options = {}) {
 
   addFolder(rootId, 'Root');
 
-  const configSheet = {
-    getLastRow: () => options.rootMissing ? 1 : 2,
-    getRange(row, column, rowCount, columnCount) {
-      assert.equal(row, 2);
-      assert.equal(column, 1);
-      assert.equal(rowCount, 1);
-      assert.equal(columnCount, 2);
-      return {
-        getValues: () => [[
-          'IMAGE_DRIVE_URL',
-          options.rootUrl || `https://drive.google.com/drive/folders/${rootId}`
-        ]]
-      };
-    }
-  };
+  const configSheet = require('./legacy-access-fixture').legacyConfig([
+    'IMAGE_DRIVE_URL', options.rootMissing ? '' : options.rootUrl || `https://drive.google.com/drive/folders/${rootId}`
+  ]);
 
-  const readSheets = new Map(Object.entries(options.sheets || {}).map(([name, sourceRows]) => {
+  const defaults = { map_info: [require('./audio-storage-harness').MAP_HEADERS] };
+  const readSheets = new Map(Object.entries({ ...defaults, ...options.sheets }).map(([name, sourceRows]) => {
     const rows = sourceRows.map((row) => row.slice());
     const sheet = {
       getLastRow() { return rows.length; },
@@ -178,6 +167,7 @@ function createHarness(options = {}) {
       },
       getRange(row, column, rowCount = 1, columnCount = 1) {
         return {
+          getFormulas: () => Array.from({ length: rowCount }, () => Array(columnCount).fill('')),
           getValues() {
             audit.sheetReads.push({ name, row, column, rowCount, columnCount });
             if (options.failSheetRead) throw new Error('private spreadsheet read detail');
@@ -209,10 +199,11 @@ function createHarness(options = {}) {
     RegExp,
     Set,
     Map,
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getActiveSpreadsheet() {
         return { getSheetByName(name) {
-          if (name === 'config') return options.rootMissing ? null : configSheet;
+          if (name === 'config') return configSheet;
           return readSheets.get(name) || null;
         } };
       }
@@ -277,14 +268,13 @@ function createHarness(options = {}) {
   vm.runInContext(
     codeJs + '\n' + [
       'globalThis.__drivePhotoImportApi = {',
+      '  navigateToFolder: navigateToFolder,',
       '  ensureMediaDriveStructure: typeof ensureMediaDriveStructure === "function" ? ensureMediaDriveStructure : null,',
       '  ensureMediaDriveStructure_: typeof ensureMediaDriveStructure_ === "function" ? ensureMediaDriveStructure_ : null,',
       '  listDriveMediaInbox: typeof listDriveMediaInbox === "function" ? listDriveMediaInbox : null,',
       '  readDriveAudioImportFile: typeof readDriveAudioImportFile === "function" ? readDriveAudioImportFile : null,',
       '  listDrivePhotoImportFolder: typeof listDrivePhotoImportFolder === "function" ? listDrivePhotoImportFolder : null,',
-      '  readDrivePhotoImportFile: typeof readDrivePhotoImportFile === "function" ? readDrivePhotoImportFile : null,',
-      '  isDriveFolderWithinRoot_: typeof isDriveFolderWithinRoot_ === "function" ? isDriveFolderWithinRoot_ : null,',
-      '  isDriveFileWithinRoot_: typeof isDriveFileWithinRoot_ === "function" ? isDriveFileWithinRoot_ : null',
+      '  readDrivePhotoImportFile: typeof readDrivePhotoImportFile === "function" ? readDrivePhotoImportFile : null',
       '};'
     ].join('\n'),
     context

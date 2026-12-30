@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const codeJs = fs.readFileSync(path.join(__dirname, '..', 'Code.js'), 'utf8');
 const sharedHtml = fs.readFileSync(path.join(__dirname, '..', 'shared.html'), 'utf8');
-const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(__dirname, '..', 'docs/guide.ja.md'), 'utf8');
 
 function sourceFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
@@ -65,7 +65,29 @@ test('every production import entry point and edit exit guard includes common tr
   assert.match(indexHtml, /canStartImport:\s*function\(\)\s*\{\s*return !isCsvImportBusy\(\)\s*&&\s*!isGeoJsonImportBusy\(\)\s*&&\s*!isMultiPhotoImportBusyState\(\);\s*\}/s);
   const setEditMode = sourceFunction(indexHtml, 'setEditMode');
   assert.match(setEditMode, /isProductionImportBusy\(\)/);
-  assert.match(setEditMode, /閲覧モード/);
+  const guards = [
+    'isCsvImportBusy', 'isGeoJsonImportBusy', 'isTrackImportBusy',
+    'isProductionImportBusy', 'hasPendingMutationWork'
+  ].map(name => sourceFunction(indexHtml, name)).join('\n');
+  for (const [language, warning] of [
+    ['ja', '進行中の取込は、完了またはキャンセル／破棄して閉じてから閲覧モードへ切り替えてください。'],
+    ['en', 'Finish or cancel the current import and close it before switching to view mode.']
+  ]) {
+    const hints = [];
+    const context = {
+      DtpI18n: require('./import-i18n-harness')(language),
+      state: {
+        editMode: true, csvInterchange: {}, geoJsonInterchange: {},
+        trackImport: { owner: 'geojson', saving: true }
+      },
+      hasPendingRouteMutationWork: () => false,
+      showHint: message => hints.push(message)
+    };
+    vm.runInNewContext(guards + '\n' + setEditMode, context);
+    context.setEditMode(false);
+    assert.deepEqual(hints, [warning]);
+    assert.equal(context.state.editMode, true);
+  }
   assert.match(sourceFunction(indexHtml, 'hasPendingMutationWork'), /isProductionImportBusy\(\)/);
   assert.match(sourceFunction(indexHtml, 'initializeApp'), /beforeunload[\s\S]*hasPendingMutationWork\(\)/);
 });
@@ -130,7 +152,7 @@ test('track import remains isolated from routes Drive Point API and shared view'
   assert.doesNotMatch(codeJs, /function (?:import|save)GeoJsonTrack/);
 });
 
-test('README summarizes GeoJSON track formats, limits, segment behavior, and verification', () => {
+test('Japanese guide summarizes GeoJSON track formats, limits, segment behavior, and verification', () => {
   assert.match(
     readme,
     /GeoJSONトラック[^\n]*LineString／MultiLineString[^\n]*5MB[^\n]*100,000 source point/

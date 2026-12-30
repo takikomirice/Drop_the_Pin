@@ -1,8 +1,10 @@
 # Only runtime sources may be uploaded.
 **/**
 !Code.js
+!Ja.js
 !index.html
 !shared.html
+!style.html
 !appsscript.json
 docs/**
 .superpowers/**

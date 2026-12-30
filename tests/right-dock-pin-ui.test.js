@@ -1,10 +1,11 @@
+const { labelsIn, vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'))
+  .replace('<?!= commonStyle ?>', () => fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8'));
 
 function countId(id) {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -61,8 +62,11 @@ test('tab switch keeps the existing placed and unplaced drag paths reachable', (
   const dnd = functionBody('setupDndDropTargets');
   assert.match(dnd, /getElementById\('pin-tab-unplaced'\)/);
   assert.match(dnd, /getElementById\('pin-tab-placed'\)/);
-  assert.match(dnd, /withGAS\('unplacePin',\s*withEditToken/);
-  assert.match(dnd, /withGAS\('movePin',\s*withEditToken/);
+  assert.match(dnd, /savePinPosition\(pin, null\)/);
+  assert.match(dnd, /savePinPosition\(pin, center\)/);
+  const save = functionBody('savePinPosition');
+  assert.match(save, /withGAS\('unplacePin',\s*withEditToken/);
+  assert.match(save, /withGAS\('movePin',\s*withEditToken/);
   assert.match(dnd, /setPinDockTab\('unplaced'\)/);
   assert.match(dnd, /setPinDockTab\('placed'\)/);
 });
@@ -77,8 +81,8 @@ test('one compact bookmark tab exposes its state and keeps a 44px height', () =>
 
   const render = functionBody('renderPanelToggle');
   assert.match(render, /setAttribute\('aria-expanded'/);
-  assert.match(render, /一覧を閉じる/);
-  assert.match(render, /一覧を開く/);
+  assert.match(labelsIn(render), /一覧を閉じる/);
+  assert.match(labelsIn(render), /一覧を開く/);
   assert.doesNotMatch(render, /textContent/);
   assert.match(indexHtml, /class="panel-toggle-icon panel-toggle-icon-close"/);
   assert.match(indexHtml, /class="panel-toggle-icon panel-toggle-icon-open"/);

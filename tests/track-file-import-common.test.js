@@ -2,11 +2,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
+const importLanguage = require('./import-i18n-harness');
 
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 function sourceFunction(source, name) {
-  const start = source.indexOf(`function ${name}(`);
+  const asyncStart = source.indexOf(`async function ${name}(`);
+  const start = asyncStart === -1 ? source.indexOf(`function ${name}(`) : asyncStart;
   assert.notEqual(start, -1, `Expected ${name}`);
   const open = source.indexOf('{', start);
   let depth = 0;
@@ -23,6 +26,7 @@ test('production uses one owner-aware track import state for GeoJSON and GPX', (
   assert.match(indexHtml, /sourceKind:\s*'',\s*sourceName:\s*''/s);
   assert.doesNotMatch(indexHtml, /geoJsonTrackImport:\s*\{/);
   assert.equal((indexHtml.match(/state\.trackImport/g) || []).length > 0, true);
+  assert.equal(indexHtml.includes('const GeoJsonTrackImportUI ='), false);
   assert.match(indexHtml, /const trackImportController = TrackFileImportUI\.create\(\{/);
   assert.match(indexHtml, /const geoJsonTrackImportController = trackImportController\.forKind\('geojson'\)/);
   assert.match(indexHtml, /const gpxTrackImportController = trackImportController\.forKind\('gpx'\)/);
@@ -72,15 +76,29 @@ test('track import busy rendering synchronizes both interchange buttons multi-ph
   assert.match(sourceFunction(indexHtml, 'setEditMode'), /renderTrackImportBusy\(\)/);
 });
 
-test('route preview delegates initial focus and production busy guidance stays format neutral', () => {
+test('route preview delegates initial focus and production busy guidance stays format neutral', async () => {
   const trackUiStart = indexHtml.indexOf('const TrackFileImportUI =');
-  const trackUiEnd = indexHtml.indexOf('\n    const GeoJsonTrackImportUI =', trackUiStart);
-  const trackUiSource = indexHtml.slice(trackUiStart, trackUiEnd);
+  const trackUiSource = indexHtml.slice(trackUiStart);
   const renderPreview = sourceFunction(trackUiSource, 'renderPreview');
   assert.match(renderPreview, /openOverlay\('track-import-preview-overlay'\)/);
   assert.doesNotMatch(renderPreview, /\.focus\(/);
 
-  for (const name of ['openSettingsModal', 'openUploadModal', 'saveNewPin']) {
-    assert.match(sourceFunction(indexHtml, name), /進行中の取込/, name);
+  const functions = ['openSettingsModal', 'openUploadModal', 'saveNewPin']
+    .map(name => sourceFunction(indexHtml, name)).join('\n');
+  for (const [language, settings, add] of [
+    ['ja', '進行中の取込を完了または破棄してから設定を開いてください。', '進行中の取込を完了または破棄するまで、新しいピンは追加できません。'],
+    ['en', 'Finish or discard the current import before opening settings.', 'Finish or discard the current import before adding a pin.']
+  ]) {
+    const hints = [];
+    const context = {
+      DtpI18n: importLanguage(language), state: { upload: {} },
+      canManageMap: () => true, canEdit: () => true, isProductionImportBusy: () => true,
+      closeMoreMenu() {}, showHint(message) { hints.push(message); }
+    };
+    vm.runInNewContext(functions, context);
+    context.openSettingsModal();
+    context.openUploadModal();
+    assert.deepEqual(hints, [settings, add]);
+    await assert.rejects(context.saveNewPin({}, {}, {}), { message: add });
   }
 });

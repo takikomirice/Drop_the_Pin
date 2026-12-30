@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { indexLanguage } = require('./index-language');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
@@ -131,9 +132,10 @@ function pointerEvent(overrides = {}) {
 
 test('expanded desktop dock owns one accessible horizontal separator and mobile hides it', () => {
   assert.match(
-    indexHtml,
+    indexLanguage('ja').markup(indexHtml),
     /id="dock-route-resizer"[^>]*role="separator"[^>]*aria-orientation="horizontal"[^>]*tabindex="0"[^>]*aria-label="ピン領域とルート領域の高さを調整"/
   );
+  assert.match(indexLanguage('en').markup(indexHtml), /id="dock-route-resizer"[^>]*aria-label="Adjust the height of the pin and route lists"/);
   assert.match(css, /#dock-route-resizer\s*\{[^}]*display:\s*none/);
   assert.match(css, /@media \(min-width:\s*900px\)[\s\S]*#side-panel\.route-dock-expanded #dock-route-resizer\s*\{[^}]*display:\s*block/);
   const mobile = css.slice(css.indexOf('@media (max-width: 640px)'));

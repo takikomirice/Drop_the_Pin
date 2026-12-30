@@ -149,6 +149,59 @@ test('photo loader is lazy and coalesces the same in-flight pin request', async 
   assert.equal(loaded.created[0].blob.type, 'image/jpeg');
 });
 
+test('popup hands a pending or displayed photo to detail without retaining its renderer', async () => {
+  const loaded = loadFactory();
+  const gate = deferred();
+  const popup = [], detail = [];
+  const photo = { fileId: 'file-a', imageUrl: 'a' };
+  let calls = 0;
+  const loader = loaded.create({
+    fetchPhoto() { calls++; return gate.promise; },
+    renderState(view) { detail.push(view); }
+  });
+  const pending = loader.open('a', 'popup', photo, view => popup.push(view));
+  assert.equal(loader.open('a', 'detail', { ...photo }), pending);
+  assert.equal(detail.at(-1).status, 'loading');
+  gate.resolve(response());
+  assert.equal(await pending, true);
+  assert.deepEqual(popup.map(view => view.status), ['loading']);
+  assert.equal(detail.at(-1).objectUrl, 'blob:photo-1');
+  assert.equal(detail.at(-1).title, 'detail');
+  assert.equal(await loader.open('a', 'renamed', photo), true);
+  assert.equal(calls, 1);
+  loader.close();
+  assert.deepEqual(loaded.revoked, ['blob:photo-1']);
+  await loader.open('a', 'reopened', photo);
+  assert.equal(calls, 2);
+});
+
+test('same pin with a replaced file or URL never inherits pending bytes or an old object URL', async () => {
+  const loaded = loadFactory();
+  const gate = deferred();
+  const photo = { fileId: 'first', imageUrl: 'original' };
+  const views = [];
+  let calls = 0;
+  const loader = loaded.create({
+    fetchPhoto() { return ++calls === 1 ? gate.promise : response(); },
+    renderState(view) { views.push(view); }
+  });
+  const first = loader.open('a', 'A', photo);
+  photo.fileId = 'second';
+  const second = loader.open('a', 'A', photo);
+  assert.equal(calls, 2);
+  gate.resolve(response());
+  assert.equal(await first, false);
+  assert.equal(await second, true);
+  assert.equal(loaded.created.length, 1);
+  photo.imageUrl = 'replaced';
+  const third = loader.open('a', 'A', photo);
+  assert.equal(views.at(-1).status, 'loading');
+  assert.deepEqual(loaded.revoked, ['blob:photo-1']);
+  assert.equal(await third, true);
+  assert.equal(views.at(-1).objectUrl, 'blob:photo-2');
+  assert.equal(calls, 3);
+});
+
 test('photo loader rejects switched closed and retried stale responses', async () => {
   const loaded = loadFactory();
   const gates = new Map();

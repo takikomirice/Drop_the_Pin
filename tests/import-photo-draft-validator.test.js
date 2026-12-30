@@ -13,6 +13,7 @@ function loadValidator(options = {}) {
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     console,
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935' }],
@@ -35,6 +36,7 @@ function loadValidators(options = {}) {
   const start = indexHtml.indexOf('const InputPresetApplyCore = (function(');
   const end = indexHtml.indexOf('    const state = {', start);
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     console,
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935' }],

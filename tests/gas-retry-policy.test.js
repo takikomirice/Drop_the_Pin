@@ -10,9 +10,11 @@ const READ_METHODS = [
   'getAppSettings',
   'getMapData',
   'getPinAudioData',
+  'getViewerPinAudioData',
   'getPinPhotoData',
   'getPinDriveMeta',
   'getRootFolderContents',
+  'getJourney',
   'getRouteCache',
   'getRouteGroups',
   'getTracks',
@@ -27,6 +29,7 @@ const READ_METHODS = [
 
 const MUTATION_METHODS = [
   'bulkDeletePins',
+  'bulkUnplacePins',
   'bulkUpdatePinMetadata',
   'bulkUpdatePinStatus',
   'createShareLink',
@@ -40,11 +43,13 @@ const MUTATION_METHODS = [
   'movePin',
   'putRouteCache',
   'removePinAudio',
+  'resumePinCleanup',
   'saveImportPhotoItem',
   'saveImportAudioItem',
   'saveImportPinItem',
   'saveInputPreset',
   'saveMapData',
+  'saveJourney',
   'saveRouteGroup',
   'saveTrackBundle',
   'setRoutePins',
@@ -129,6 +134,26 @@ function failure(message) {
 function success(value) {
   return { ok: true, value };
 }
+
+test('only exact edit denials become coded failures without automatic retry', async () => {
+  for (const message of ['EDIT_ACCESS_DENIED', 'Error: EDIT_ACCESS_DENIED']) {
+    const harness = createHarness([failure(message)]);
+    await assert.rejects(harness.api.withGAS('saveMapData', {}), { errorCode: 'EDIT_ACCESS_DENIED' });
+    assert.equal(harness.calls.length, 1);
+  }
+  for (const method of ['listInputPresets','getAppSettings','getMapData']) {
+    const read = createHarness([failure('EDIT_ACCESS_DENIED')]);
+    await assert.rejects(read.api.withGAS(method, {}), { errorCode: 'EDIT_ACCESS_DENIED' });
+    assert.equal(read.calls.length, 1);
+    assert.deepEqual(read.delays, []);
+  }
+  for (const message of ['unknown EDIT_ACCESS_DENIED', 'EDIT_ACCESS_DENIED: private', 'EDIT_ACCESS_DENIED_OTHER']) {
+    const original = failure(message);
+    const harness = createHarness([original]);
+    await assert.rejects(harness.api.withGAS('updatePinDetails', {}), error =>
+      error === original.error && !error.errorCode);
+  }
+});
 
 test('read allowlist exactly covers side-effect-free index call sites', () => {
   const { api } = createHarness();
@@ -220,4 +245,23 @@ test('successful read and mutation APIs both execute once without changing argum
   assert.equal(mutationHarness.calls.length, 1);
   assert.equal(mutationHarness.calls[0].args[0], mutationPayload);
   assert.deepEqual(mutationHarness.delays, []);
+});
+
+test('audio and journey access denials skip transport retries only for the matching endpoint and code', async () => {
+  for (const [method, code] of [
+    ['getJourney', 'JOURNEY_ACCESS_DENIED'],
+    ['getJourney', 'EDIT_ACCESS_DENIED'],
+    ['getViewerPinAudioData', 'VIEWER_AUDIO_ACCESS_DENIED'],
+    ['getPinAudioData', 'EDIT_ACCESS_DENIED']
+  ]) {
+    for (const message of [code, 'Error: ' + code]) {
+      const harness = createHarness([failure(message)]);
+      await assert.rejects(harness.api.withGAS(method, {}), { errorCode: code });
+      assert.equal(harness.calls.length, 1);
+      assert.deepEqual(harness.delays, []);
+    }
+    const transport = createHarness([failure(code + ': extra'), success('ok')]);
+    assert.equal(await transport.api.withGAS(method, {}), 'ok');
+    assert.deepEqual(transport.delays, [1000]);
+  }
 });

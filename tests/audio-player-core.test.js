@@ -56,8 +56,9 @@ function createAudioElement() {
     removeEventListener(type, handler) {
       if (listeners.has(type)) listeners.get(type).delete(handler);
     },
+    listeners(type) { return Array.from(listeners.get(type) || []); },
     emit(type) {
-      Array.from(listeners.get(type) || []).forEach((handler) => handler());
+      audio.listeners(type).forEach((handler) => handler());
     }
   };
   return audio;
@@ -66,7 +67,7 @@ function createAudioElement() {
 function createElement() {
   const attributes = new Map();
   return {
-    hidden: false, disabled: false, textContent: '',
+    dataset: {}, hidden: false, disabled: false, textContent: '',
     setAttribute(name, value) { attributes.set(name, String(value)); },
     getAttribute(name) { return attributes.get(name) || null; }
   };
@@ -93,7 +94,7 @@ function loadPlayer() {
       if (lifecycleListeners.has(type)) lifecycleListeners.get(type).delete(handler);
     }
   };
-  const context = {
+  const context = { DtpI18n: require('./shared-i18n-harness')('edit'),
     window, Blob: FakeBlob, Uint8Array, Promise, Map, Set, Object, Number, String, Error,
     atob(value) { return Buffer.from(String(value), 'base64').toString('binary'); },
     URL: {
@@ -118,6 +119,263 @@ function loadPlayer() {
   };
 }
 
+function playback(fetchAudio) {
+  const loaded = loadPlayer();
+  const audio = createAudioElement();
+  const status = createElement();
+  const retry = createElement();
+  const container = createElement();
+  const fetches = [];
+  const controller = loaded.api.create({
+    audioElement: audio,
+    fetchAudio(pinId) {
+      fetches.push(pinId);
+      return fetchAudio ? fetchAudio(pinId) : response(1024);
+    },
+    renderState: loaded.api.createRenderer({
+      container, audioElement: audio, statusElement: status, retryButton: retry
+    })
+  });
+  return { ...loaded, controller, audio, status, retry, container, fetches };
+}
+
+test('playOnRequest coalesces repeated clicks during preparation and plays the cached clip on reopening', async () => {
+  const gate = deferred();
+  const { controller, audio, fetches, container } = playback(() => gate.promise);
+  const first = controller.playOnRequest('a');
+  const second = controller.playOnRequest('a');
+  assert.deepEqual(fetches, ['a']);
+  assert.equal(audio.playCalls, 0);
+  assert.equal(container.getAttribute('aria-busy'), 'true');
+  gate.resolve(response(1024));
+  assert.deepEqual(await Promise.all([first, second]), [undefined, undefined]);
+  assert.equal(audio.playCalls, 1);
+  assert.equal(audio.src, 'blob:audio-1');
+  const pauses = audio.pauseCalls;
+  controller.close();
+  assert.ok(audio.pauseCalls > pauses);
+  assert.equal(audio.src, '');
+  await controller.playOnRequest('a');
+  assert.equal(audio.playCalls, 2);
+  assert.deepEqual(fetches, ['a']);
+  assert.equal(audio.src, 'blob:audio-1');
+});
+
+test('playOnRequest ignores responses after close, invalidate or destroy', async () => {
+  for (const cancel of ['close', 'invalidate', 'destroy']) {
+    const gate = deferred();
+    const { controller, audio, created, container } = playback(() => gate.promise);
+    const request = controller.playOnRequest('a');
+    controller[cancel]('a');
+    gate.resolve(response(1024));
+    await request;
+    assert.equal(audio.playCalls, 0, cancel);
+    assert.equal(created.length, 0, cancel);
+    assert.equal(container.hidden, true, cancel);
+  }
+});
+
+test('an empty request cannot absorb a valid request for a prepared pin', async () => {
+  const { controller, audio, fetches } = playback();
+  await controller.open('a');
+  await Promise.all([controller.playOnRequest(' '), controller.playOnRequest('a')]);
+  assert.deepEqual(fetches, ['a']);
+  assert.equal(audio.playCalls, 1);
+});
+
+test('playOnRequest discards old responses even when the same pin reopens', async () => {
+  const first = deferred();
+  const next = deferred();
+  const gates = [first, next];
+  const { controller, audio, fetches, created } = playback(() => gates.shift().promise);
+  const old = controller.playOnRequest('a');
+  controller.close();
+  const fresh = controller.playOnRequest('a');
+  first.resolve(response(1024));
+  await old;
+  assert.equal(audio.playCalls, 0);
+  assert.equal(created.length, 0);
+  next.resolve(response(2048));
+  await fresh;
+  assert.deepEqual(fetches, ['a', 'a']);
+  assert.equal(created[0].blob.size, 2048);
+  assert.equal(audio.playCalls, 1);
+});
+
+test('open alone never plays, even after switching away from a pending request or reopening a cached pin', async () => {
+  const gate = deferred();
+  const { controller, audio } = playback(id => id === 'a' ? gate.promise : response(1024));
+  const old = controller.playOnRequest('a');
+  await controller.open('b');
+  gate.resolve(response(1024));
+  await old;
+  assert.equal(audio.playCalls, 0);
+  const cached = controller.playOnRequest('b');
+  controller.close();
+  await controller.open('b');
+  await cached;
+  assert.equal(audio.playCalls, 0);
+  assert.equal(audio.src, 'blob:audio-1');
+});
+
+test('NotAllowedError keeps native controls and the same URL until manual playback starts', async () => {
+  const { controller, audio, status, retry, revoked, fetches } = playback();
+  audio.play = () => Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+  await controller.playOnRequest('a');
+  assert.equal(status.textContent, '再生ボタンを押してください');
+  assert.equal(audio.hidden, false);
+  assert.equal(retry.hidden, true);
+  assert.equal(audio.src, 'blob:audio-1');
+  audio.emit('playing');
+  assert.equal(status.textContent, '');
+  assert.deepEqual(fetches, ['a']);
+  assert.deepEqual(revoked, []);
+});
+
+test('network, malformed audio and oversized responses offer a single retry that fetches and plays', async () => {
+  for (const failure of [
+    () => Promise.reject(new Error('network')),
+    () => ({ ...response(1024), mimeType: 'audio/wav' }),
+    () => response(4 * 1024 * 1024 + 1)
+  ]) {
+    let fail = true;
+    const { controller, audio, status, retry, fetches, created } =
+      playback(() => fail ? failure() : response(1024));
+    await controller.playOnRequest('a');
+    assert.equal(audio.playCalls, 0);
+    assert.equal(created.length, 0);
+    assert.equal(status.textContent, '音声を再生できませんでした');
+    assert.equal(retry.hidden, false);
+    assert.equal(retry.disabled, false);
+    assert.equal(audio.hidden, true);
+    fail = false;
+    const pending = controller.retry();
+    assert.equal(retry.disabled, true);
+    assert.equal(await pending, true);
+    assert.equal(audio.playCalls, 1);
+    assert.equal(audio.hidden, false);
+    assert.equal(retry.hidden, true);
+    assert.deepEqual(fetches, ['a', 'a']);
+  }
+});
+
+test('unsupported playback drops the bad URL and allows one-click recovery', async () => {
+  const { controller, audio, retry, revoked, fetches } = playback();
+  const play = audio.play;
+  audio.play = () => Promise.reject(new DOMException('bad clip', 'NotSupportedError'));
+  await controller.playOnRequest('a');
+  assert.equal(audio.src, '');
+  assert.deepEqual(revoked, ['blob:audio-1']);
+  assert.equal(retry.hidden, false);
+  audio.play = play;
+  await controller.retry();
+  assert.deepEqual(fetches, ['a', 'a']);
+  assert.equal(audio.playCalls, 1);
+  assert.equal(audio.src, 'blob:audio-2');
+  assert.equal(retry.hidden, true);
+});
+
+test('metadata errors before playback clear the cached source and retry the detail request', async () => {
+  const { controller, audio, status, retry, revoked, fetches } = playback();
+  await controller.open('a');
+  controller.close();
+  await controller.open('a');
+  assert.equal(audio.playCalls, 0);
+  assert.deepEqual(fetches, ['a']);
+  audio.error = { code: 4 };
+  audio.emit('error');
+  assert.equal(audio.src, '');
+  assert.equal(audio.hidden, true);
+  assert.equal(status.textContent, '音声を再生できませんでした');
+  assert.equal(retry.hidden, false);
+  assert.deepEqual(revoked, ['blob:audio-1']);
+  audio.error = null;
+  await controller.retry();
+  assert.deepEqual(fetches, ['a', 'a']);
+  assert.equal(audio.src, 'blob:audio-2');
+  assert.equal(audio.playCalls, 1);
+  assert.equal(retry.hidden, true);
+});
+
+test('late media errors cannot clear a different pin or a reopened copy of the same URL', async () => {
+  for (const next of ['b', 'a']) {
+    const { controller, audio, status, retry, revoked } = playback();
+    await controller.open('a');
+    const [lateError] = audio.listeners('error');
+    assert.equal(typeof lateError, 'function');
+    controller.close();
+    assert.equal(audio.listeners('error').length, 0);
+    await controller.open(next);
+    const url = audio.src;
+    audio.error = { code: 3 };
+    lateError();
+    audio.currentSrc = 'blob:old';
+    audio.emit('error');
+    audio.currentSrc = url;
+    audio.error = null;
+    audio.emit('error');
+    assert.equal(audio.src, url);
+    assert.equal(status.textContent, '');
+    assert.equal(retry.hidden, true);
+    assert.deepEqual(revoked, []);
+    controller.destroy();
+    assert.equal(audio.listeners('error').length, 0);
+  }
+});
+
+test('media decode errors after starting playback release the URL and expose retry', async () => {
+  const { controller, audio, retry, revoked } = playback();
+  await controller.playOnRequest('a');
+  audio.emit('playing');
+  audio.error = { code: 3 };
+  audio.emit('error');
+  assert.equal(audio.src, '');
+  assert.deepEqual(revoked, ['blob:audio-1']);
+  assert.equal(retry.hidden, false);
+});
+
+test('a failed clip cannot leave a manual playback prompt on screen', async () => {
+  const { controller, audio, status, retry } = playback();
+  audio.play = () => {
+    audio.error = { code: 4 };
+    return Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+  };
+  await controller.playOnRequest('a');
+  assert.equal(retry.hidden, false);
+  assert.equal(status.textContent, '音声を再生できませんでした');
+  assert.equal(audio.src, '');
+});
+
+test('an interrupted play from the native pause control does not discard a usable clip', async () => {
+  const { controller, audio, status, retry, revoked } = playback();
+  audio.play = () => Promise.reject(new DOMException('paused', 'AbortError'));
+  await controller.playOnRequest('a');
+  assert.equal(audio.hidden, false);
+  assert.equal(status.textContent, '');
+  assert.equal(retry.hidden, true);
+  assert.deepEqual(revoked, []);
+});
+
+test('a stale play rejection cannot replace the next pin or the same reopened pin with an error', async () => {
+  for (const next of ['b', 'a']) {
+    const { controller, audio, status, retry, revoked } = playback();
+    const playing = deferred();
+    const started = deferred();
+    audio.play = () => { started.resolve(); return playing.promise; };
+    const old = controller.playOnRequest('a');
+    await started.promise;
+    controller.close();
+    await controller.open(next);
+    const url = audio.src;
+    playing.reject(new DOMException('stale', next === 'b' ? 'NotAllowedError' : 'NotSupportedError'));
+    await old;
+    assert.equal(status.textContent, '');
+    assert.equal(retry.hidden, true);
+    assert.equal(audio.src, url);
+    assert.deepEqual(revoked, []);
+  }
+});
+
 test('player fragment exposes the native accessible playback UI without a download action', () => {
   const html = playerHtml();
   assert.equal((html.match(/<audio\s+id="pin-audio-runtime"/g) || []).length, 1);
@@ -126,8 +384,10 @@ test('player fragment exposes the native accessible playback UI without a downlo
   assert.match(html, /<audio\s+id="pin-audio-runtime"[^>]*\bpreload="metadata"/);
   assert.doesNotMatch(html, /id="pin-audio-player-toggle"/);
   assert.match(html, /aria-live="polite"/);
-  for (const text of ['音声を準備中…', '音声を再生できませんでした', '再試行']) {
-    assert.ok(html.includes(text), `missing player copy: ${text}`);
+  const messages = require('./shared-i18n-harness')();
+  for (const [id, text] of [['common.audio.loading', '音声を準備中…'], ['common.audio.failed', '音声を再生できませんでした'], ['common.retry', '再試行']]) {
+    assert.ok(html.includes(id));
+    assert.equal(messages.t(id), text);
   }
 });
 

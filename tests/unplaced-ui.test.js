@@ -42,7 +42,7 @@ test('desktop and narrow side panels retain unplaced pins and their normal edit 
   assert.match(panel, /entry\.pin\.lat == null \|\| entry\.pin\.lng == null/);
   assert.match(panel, /unplacedContainer\.appendChild\(buildListItem/);
   assert.match(panel, /mobilePinList\.appendChild\(buildListItem/);
-  assert.match(panel, /onMenu:\s*canEdit\(\) \? \(\) => openPinMenu\(pin\) : null/);
+  assert.match(panel, /onMenu:\s*canEdit\(pin\) \? \(\) => openPinMenu\(pin\) : null/);
 
   for (const id of ['pin-menu-edit', 'pin-menu-place', 'pin-menu-unplace', 'pin-menu-delete']) {
     assert.match(indexHtml, new RegExp(`getElementById\\('${id}'\\)\\.addEventListener\\('click'`));

@@ -1,11 +1,11 @@
+const { labelsIn, vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const codeJs = fs.readFileSync(path.join(root, 'Code.js'), 'utf8');
 
 function extractFunction(source, name) {
@@ -36,8 +36,7 @@ function createCoreApi(extra = {}) {
     'parseExifDateTimeOriginal',
     'readHeicMetadata',
     'convertHeicToJpeg',
-    'prepareUploadPhoto',
-    'locationMessageForMetadataStatus'
+    'prepareUploadPhoto'
   ];
   const context = {
     Blob,
@@ -285,17 +284,20 @@ test('preserves an invalid GPS classification on the existing image path', async
 });
 
 test('renders distinct location messages for no GPS and metadata failures', () => {
-  const { locationMessageForMetadataStatus } = createCoreApi();
-
-  const noGps = locationMessageForMetadataStatus('no-gps');
-  const unsupported = locationMessageForMetadataStatus('unsupported');
-  const invalid = locationMessageForMetadataStatus('invalid-gps');
-  const failed = locationMessageForMetadataStatus('read-failed');
-  assert.match(noGps, /GPS 情報がありません/);
-  assert.match(unsupported, /解析に対応していません/);
-  assert.match(invalid, /不正/);
-  assert.match(failed, /読み取れませんでした/);
-  assert.equal(new Set([noGps, unsupported, invalid, failed]).size, 4);
+  const status = {};
+  const context = { state: { upload: {} }, document: { getElementById: () => status } };
+  vm.runInNewContext(extractFunction(indexHtml, 'refreshUploadPhotoStatus'), context);
+  for (const [code, message, severity] of [
+    ['no-gps', /GPS情報がありません。保存時に位置を選択/, 'is-info'],
+    ['unsupported', /解析に対応していません/, 'is-warning'],
+    ['invalid-gps', /不正/, 'is-warning'],
+    ['read-failed', /読み取れませんでした/, 'is-warning']
+  ]) {
+    context.state.upload.metadataStatus = code;
+    context.refreshUploadPhotoStatus();
+    assert.match(status.textContent, message);
+    assert.equal(status.className, severity);
+  }
 });
 
 test('upload UI pins library versions and exposes HEIC conversion status', () => {
@@ -303,8 +305,8 @@ test('upload UI pins library versions and exposes HEIC conversion status', () =>
   assert.match(indexHtml, /exifreader@4\.41\.0\/dist\/exif-reader\.js/);
   assert.match(indexHtml, /accept="[^"]*image\/heic[^"]*image\/heif[^"]*\.heic[^"]*\.heif/);
   assert.match(indexHtml, /id="upload-photo-status"/);
-  assert.match(indexHtml, /HEIC写真を変換しています/);
-  assert.match(indexHtml, /位置情報を取得しました/);
+  assert.match(labelsIn(indexHtml), /HEIC写真を変換しています/);
+  assert.match(labelsIn(indexHtml), /位置情報を取得しました/);
 });
 
 test('conversion state disables both save actions and conversion failure blocks draft creation', () => {
@@ -464,8 +466,8 @@ test('save preserves an explicit blank status and defaults only legacy drafts wi
 
   assert.equal(calls[0].status, '');
   assert.equal(state.pins[0].status, '');
-  assert.equal(calls[1].status, '未対応');
-  assert.equal(state.pins[1].status, '未対応');
+  assert.equal(calls[1].status, 'pending');
+  assert.equal(state.pins[1].status, 'pending');
 });
 
 test('clearing a photo revokes the preview URL and resets every image-derived field', () => {

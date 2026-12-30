@@ -1,4 +1,9 @@
 const { test, expect } = require('@playwright/test');
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dtp.language', 'ja'));
+});
+
 const { wavFilePayload } = require('./audio-fixtures');
 
 function observeRuntimeErrors(page) {
@@ -19,7 +24,7 @@ async function enqueue(page, method, response) {
 function savedPin(overrides) {
   return Object.assign({
     id: 'new-pin', title: '録音', description: '', eventAt: '', lat: 34.987, lng: 135.765,
-    color: '#176a8d', icon: 'pin', status: 'active', tags: [], links: [],
+    color: '#176a8d', icon: 'pin', status: 'in_progress', tags: [], links: [],
     updatedAt: '2026-07-22T01:00:00.000Z', hasAudio: true
   }, overrides || {});
 }
@@ -37,7 +42,10 @@ test('local audio creates a pin only after an explicit map or unplaced choice', 
   await page.locator('#workflow-local-file').setInputFiles(wavFilePayload({
     name: '大阪城の録音.wav', channels: 1, durationSeconds: 1
   }));
-  await page.evaluate(() => window.__workflow.beginLocal('create-pin'));
+  await page.evaluate(async () => {
+    const draft = await window.__workflow.beginLocal('create-pin');
+    draft.status = 'pending';
+  });
 
   await expect(page.locator('#workflow-preview')).toBeVisible();
   await expect(page.locator('#workflow-title')).toHaveValue('大阪城の録音');
@@ -59,6 +67,7 @@ test('local audio creates a pin only after an explicit map or unplaced choice', 
   expect(call.payload.sourceFileName).toBe('大阪城の録音.wav');
   expect(call.payload.audioMimeType).toBe('audio/mpeg');
   expect(call.payload.audioBase64).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+  expect(call.payload.pin.status).toBe('pending');
   expect(call.payload.pin.lat).toBe(34.987);
   expect(call.payload.pin.lng).toBe(135.765);
   expect(await page.evaluate(() => window.__runtime.geocoderCalls)).toBe(0);
@@ -209,4 +218,138 @@ test('source chooser and preview fit all target widths and cancel restores focus
   await page.locator('#workflow-cancel').click();
   await expect(trigger).toBeFocused();
   await expectCleanRuntime();
+});
+
+test('N2a only accepts one file and preserves the photo on discard and audio attachment', async ({page}) => {
+  const { glassRoute } = require('../fixtures/glass-route');
+  await page.route('https://**/*', route => route.abort());
+  await page.goto('/map-edit?media=real');
+  const pin = {...glassRoute().pins[1], fileId:'synthetic-photo'};
+  await page.evaluate(async pin => {
+    const api = __productionEdit;
+    api.state.pins = [pin];
+    api.renderAccessMode();
+    api.openPinEditor(pin);
+    const source = await (await fetch('/audio-vendor.js')).text();
+    __gasMock.enqueue('getAudioVendorBundle',{response:{version:'1.50.8',source}});
+    __gasMock.enqueue('saveImportAudioItem',{response:{ok:true,pin:{...pin,hasAudio:true,updatedAt:'saved'}}});
+  },pin);
+  await page.locator('#edit-change-audio').click();
+  const file = page.locator('#pin-audio-attach-file-input');
+  await expect(file).toHaveJSProperty('multiple',false);
+  await page.evaluate(() => handleLocalAudioImportSelected({target:{files:[{},{}]}}));
+  await expect(page.locator('#pin-audio-source-overlay')).toBeVisible();
+  const load = async () => {
+    await page.locator('#pin-audio-source-local').click();
+    await file.setInputFiles(wavFilePayload({durationSeconds:2}));
+    await expect(page.locator('[data-hae-editor]')).toBeVisible();
+    await expect(page.locator('[data-hae-trim]')).toHaveAttribute('aria-expanded','false');
+  };
+  await load();
+  await expect(page.locator('[data-hae-target]')).toContainText(pin.title);
+  await page.locator('[data-hae-cancel]').click();
+  await expect(page.locator('#app-confirmation-cancel')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-hae-cancel]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.locator('#app-confirmation-confirm').click();
+  await expect(page.locator('#pin-audio-source-local')).toBeFocused();
+  await expect(page.locator('#pin-audio-source-target')).toContainText(pin.title);
+  expect(await page.evaluate(() => __productionEdit.state.pins[0])).toMatchObject(pin);
+  expect(await page.evaluate(() => __gasMock.calls.filter(c => c.method === 'saveImportAudioItem'))).toHaveLength(0);
+  await load();
+  await page.locator('[data-hae-play=selection]').click();
+  await expect(page.locator('[data-hae-play=selection]')).toHaveAttribute('aria-pressed','true');
+  await page.locator('[data-hae-confirm]').click();
+  await page.locator('[data-hae-use-result]').click();
+  await page.locator('#upload-submit').click();
+  await expect.poll(() => page.evaluate(() => __productionEdit.state.pins[0])).toMatchObject({...pin, hasAudio:true, updatedAt:'saved'});
+  const writes = await page.evaluate(() => __gasMock.calls.filter(c => c.method === 'saveImportAudioItem'));
+  expect(writes).toHaveLength(1);
+  expect(writes[0].payload).toMatchObject({operationMode:'attach-existing-pin',targetPinId:pin.id});
+  expect(writes[0].payload).not.toHaveProperty('pin');
+});
+
+async function convertedAudio(page) {
+  await page.route('https://**/*', route => route.abort());
+  await page.goto('/map-edit?media=real');
+  await page.evaluate(async pin => {
+    state.pins = [pin];
+    renderAccessMode();
+    const source = await (await fetch('/audio-vendor.js')).text();
+    __gasMock.enqueue('getAudioVendorBundle', { response: { version: '1.50.8', source } });
+    __gasMock.enqueue('saveImportAudioItem', { failure: 'lost' });
+    openPinEditor(pin);
+  }, savedPin({ fileId: 'saved-photo', hasAudio: false }));
+  await page.locator('#edit-change-audio').click();
+  await page.locator('#pin-audio-attach-file-input').setInputFiles(wavFilePayload({ durationSeconds: 2 }));
+  await page.locator('[data-hae-confirm]').click();
+  await page.locator('[data-hae-use-result]').click();
+  await expect(page.locator('#upload-overlay')).toBeVisible();
+}
+
+test('audio save failure leaves cancel on one line at desktop rail widths', async ({ page }) => {
+  await convertedAudio(page);
+  await page.locator('#upload-submit').click();
+  await expect(page.locator('#upload-form-status')).toHaveClass(/is-error/);
+  for (const width of [1280, 1024, 761, 1920]) {
+    await page.setViewportSize({ width, height: 720 });
+    for (const code of ['en', 'ja']) {
+      await page.evaluate(code => DtpI18n.setLanguage(code), code);
+      const cancel = page.locator('#upload-cancel');
+      await expect(cancel).toHaveText(code === 'ja' ? 'キャンセル' : 'Cancel');
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('#upload-submit')).toBeInViewport({ ratio: 1 });
+      expect(await cancel.evaluate(button => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        return [range.getClientRects().length, button.parentElement.scrollWidth <= button.parentElement.clientWidth + 1];
+      }), code + ' ' + width).toEqual([1, true]);
+    }
+  }
+});
+
+test('converted existing-pin audio requires discard confirmation before and after failed save', async ({ page }) => {
+  await convertedAudio(page);
+  const cancel = page.locator('#upload-cancel');
+  await cancel.press('Escape');
+  await expect(page.locator('#app-confirmation-cancel')).toBeFocused();
+  await expect(page.locator('#app-confirmation-message')).toContainText('録音');
+  await expect(page.locator('#app-confirmation-message')).toContainText('音声1件');
+  await page.keyboard.press('Escape');
+  await expect(cancel).toBeFocused();
+  await page.evaluate(() => closeOverlayFromBackdrop('upload-overlay'));
+  await expect(page.locator('#app-confirmation-cancel')).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 720 });
+  await expect(page.locator('#upload-overlay')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await expect(cancel).toBeVisible();
+  expect(await page.evaluate(() => __gasMock.calls.map(c => c.method))).not.toContain('listInputPresets');
+  await page.locator('#upload-submit').click();
+  await expect(page.locator('#upload-form-status')).toHaveClass(/is-error/);
+  await cancel.click();
+  await expect(page.locator('#app-confirmation-cancel')).toBeFocused();
+  await page.evaluate(() => handleUploadSubmit());
+  await page.locator('#app-confirmation-confirm').click();
+  await expect(page.locator('#pin-audio-source-local')).toBeFocused();
+  expect(await page.evaluate(() => [state.audioImport.previewing, state.pins[0].fileId,
+    __gasMock.calls.filter(c => c.method === 'saveImportAudioItem').length])).toEqual([false, 'saved-photo', 1]);
+});
+
+test('N2a new pin accepts a half-second clip starting at 0.9 seconds', async ({page}) => {
+  await page.route('https://**/*', route => route.abort());
+  await page.goto('/map-edit?media=real');
+  await page.evaluate(async () => {
+    __productionEdit.renderAccessMode();
+    const source = await (await fetch('/audio-vendor.js')).text();
+    __gasMock.enqueue('getAudioVendorBundle',{response:{version:'1.50.8',source}});
+  });
+  await page.locator('#audio-import-file-input').setInputFiles(wavFilePayload({durationSeconds:2}));
+  await expect(page.locator('[data-hae-editor]')).toBeVisible();
+  await page.evaluate(() => HemisphereAudioEditor.setSelection(.9, 1.4));
+  await page.locator('[data-hae-confirm]').click();
+  await page.locator('[data-hae-use-result]').click();
+  await expect(page.locator('#upload-overlay')).toBeVisible();
+  expect(await page.evaluate(() => __gasMock.calls.filter(c => c.method === 'saveImportAudioItem'))).toHaveLength(0);
 });

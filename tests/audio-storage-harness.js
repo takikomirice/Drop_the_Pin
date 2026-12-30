@@ -111,7 +111,7 @@ function makeHarness(options = {}) {
             return range;
           },
           setValue(value) { return range.setValues([[value]]); },
-          setBackground() { return range; },
+          setNumberFormat() { return range; }, setBackground() { return range; },
           setFontColor() { return range; },
           setFontWeight() { return range; }
         };
@@ -285,6 +285,7 @@ function makeHarness(options = {}) {
   };
   const context = {
     Buffer, Date, JSON, Math, Number, Object, String, Array, Error, RegExp, Set, Map,
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => spreadsheet,
       flush() { assert.equal(audit.locks.held, true); }
@@ -360,7 +361,8 @@ function makeHarness(options = {}) {
   ].join('\n'), context);
 
   return {
-    api: context.__audioApi, audit, sheets, folders, files,
+    api: context.__audioApi, audit, sheets, folders, files, makeSheet,
+    drive: context.DriveApp, utilities: context.Utilities,
     rootId, rootFolder, photosFolder, audioFolder, originalFolder,
     originalPhotosFolder, originalAudioFolder,
     addFile: makeFile,

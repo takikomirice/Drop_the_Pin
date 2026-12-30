@@ -21,20 +21,20 @@ const EXPECTED_ICONS = [
   ['nature', '自然'], ['shop', '店'], ['transit', '交通'], ['warning', '注意']
 ];
 
-function loadPinDefinitions() {
+function loadPinDefinitions(DtpI18n = require('./import-i18n-harness')('ja')) {
   const start = indexHtml.indexOf('const PIN_COLORS = [');
-  const end = indexHtml.indexOf('const PIN_STATUSES =', start);
+  const end = indexHtml.indexOf('const ROUTE_LINE_STYLES =', start);
   assert.notEqual(start, -1, 'Expected PIN_COLORS');
-  assert.notEqual(end, -1, 'Expected PIN_STATUSES after pin definitions');
-  const context = {};
+  assert.notEqual(end, -1, 'Expected end of pin definitions');
+  const context = { DtpI18n };
   vm.runInNewContext(
-    `${indexHtml.slice(start, end)}\nthis.colors = PIN_COLORS; this.icons = PIN_ICONS;`,
+    `${indexHtml.slice(start, end)}\nthis.colors = PIN_COLORS; this.icons = PIN_ICONS; this.statuses = PIN_STATUSES;`,
     context
   );
-  return { colors: plain(context.colors), icons: plain(context.icons) };
+  return { colors: Array.from(context.colors), icons: Array.from(context.icons), statuses: plain(context.statuses) };
 }
 
-const { colors: PIN_COLORS, icons: PIN_ICONS } = loadPinDefinitions();
+const { colors: PIN_COLORS, icons: PIN_ICONS, statuses: PIN_STATUSES } = loadPinDefinitions();
 
 function plain(value) {
   return JSON.parse(JSON.stringify(value));
@@ -46,9 +46,10 @@ function loadCore(extra = {}) {
   assert.notEqual(start, -1, 'Expected ImportJobCore');
   assert.notEqual(end, -1, 'Expected import queue after CSV core');
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     PIN_COLORS,
     PIN_ICONS,
-    PIN_STATUSES: ['未対応', '対応中', '完了', '保留'],
+    PIN_STATUSES,
     crypto: { randomUUID: () => 'uuid' },
     Date,
     URL,
@@ -105,7 +106,7 @@ test('CSV stringifier is immutable, uses BOM and CRLF, and quotes cells safely',
 });
 
 test('pin serialization uses the fixed schema, preserves order, and round trips exchange data', () => {
-  const { csv } = loadCore({ crypto: { randomUUID: () => 'roundtrip-item' } });
+  const { csv, jobs } = loadCore({ crypto: { randomUUID: () => 'roundtrip-item' } });
   const pins = [{
     id: 'pin-1', title: '東京,「観察」', description: '一行目\n二行目"引用"',
     lat: -35.5, lng: 139.75, color: '#2196F3', icon: 'photo', status: '',
@@ -127,7 +128,7 @@ test('pin serialization uses the fixed schema, preserves order, and round trips 
     return () => `item-${++value}`;
   })() });
   assert.deepEqual(plain(job.items.map((item) => ({
-    sourceRef: item.sourceRef, title: item.title, description: item.description,
+    sourceRef: jobs.sourceLabel(item), title: item.title, description: item.description,
     lat: item.lat, lng: item.lng, color: item.color, icon: item.icon,
     status: item.status, tags: item.tags, capturedAt: item.capturedAt, links: item.links
   }))), [
@@ -139,7 +140,7 @@ test('pin serialization uses the fixed schema, preserves order, and round trips 
     },
     {
       sourceRef: 'CSV 3行目 / pin-2', title: '未配置🙂', description: '', lat: null, lng: null,
-      color: '#e53935', icon: 'default', status: '完了', tags: [], capturedAt: '', links: []
+      color: '#e53935', icon: 'default', status: 'done', tags: [], capturedAt: '', links: []
     }
   ]);
   assert.equal(job.sourceType, 'csv');
@@ -241,7 +242,7 @@ test('reference CSV has a BOM, 15 colors, 8 icons, and an empty fourth column on
   const rows = csv.parseCsv(output);
   assert.equal(rows.length, 16);
   assert.deepEqual(plain(rows[0]), [
-    'カラーコード', '色英名', '色和名', '', 'アイコン英名', 'アイコン和名'
+    'カラーコード', '色ID', '色名', '', 'アイコンID', 'アイコン名'
   ]);
   assert.deepEqual(plain(rows[1]), ['#e53935', 'red', '赤', '', 'default', '標準']);
   assert.deepEqual(plain(rows[8].slice(4)), ['warning', '注意']);
@@ -253,6 +254,27 @@ test('reference CSV has a BOM, 15 colors, 8 icons, and an empty fourth column on
   assert.deepEqual(plain(rows.slice(1, 9).map((row) => row.slice(4))), PIN_ICONS.map((icon) => [
     icon.id, icon.label
   ]));
+});
+
+test('reference headings and names follow language changes while IDs and pin CSV stay stable', () => {
+  const DtpI18n = require('./import-i18n-harness')('en');
+  const { colors, icons } = loadPinDefinitions(DtpI18n);
+  const { csv } = loadCore({ DtpI18n, PIN_COLORS: colors, PIN_ICONS: icons });
+  const pins = [{ title: '観察', color: '#ff5722', icon: 'warning', status: 'done' }];
+  const data = csv.serializePins(pins);
+  const reference = () => plain(csv.parseCsv(csv.serializeReference()));
+  const english = reference();
+  assert.deepEqual(english[0], ['Color code', 'Color ID', 'Color name', '', 'Icon ID', 'Icon name']);
+  assert.deepEqual(english[1], ['#e53935', 'red', 'Red', '', 'default', 'Default']);
+  DtpI18n.setLanguage('ja');
+  const japanese = reference();
+  assert.deepEqual(japanese[0], ['カラーコード', '色ID', '色名', '', 'アイコンID', 'アイコン名']);
+  assert.deepEqual(japanese[1], ['#e53935', 'red', '赤', '', 'default', '標準']);
+  const ids = rows => rows.slice(1).map(row => [row[0], row[1], row[3], row[4]]);
+  assert.deepEqual(ids(japanese), ids(english));
+  assert.equal(csv.serializePins(pins), data);
+  DtpI18n.setLanguage('en');
+  assert.deepEqual(reference(), english);
 });
 
 test('empty pin serialization is a header-only CSV that imports as an empty Point exchange', () => {
@@ -327,7 +349,7 @@ test('buildImportJob accepts zero through MAX_ITEMS rows and rejects all 21 befo
 });
 
 test('row conversion preserves order and generates unique ids independent of sourceId', () => {
-  const { csv } = loadCore({ crypto: { randomUUID: () => 'same-id' } });
+  const { csv, jobs } = loadCore({ crypto: { randomUUID: () => 'same-id' } });
   const job = csv.buildImportJob([
     'schemaVersion,sourceId,title',
     '1,same,First',
@@ -337,7 +359,7 @@ test('row conversion preserves order and generates unique ids independent of sou
   assert.equal(new Set(job.items.map((item) => item.id)).size, 2);
   assert.notEqual(job.items[0].id, 'same');
   assert.notEqual(job.items[1].id, 'same');
-  assert.deepEqual(plain(job.items.map((item) => item.sourceRef)), [
+  assert.deepEqual(plain(job.items.map((item) => jobs.sourceLabel(item))), [
     'CSV 2行目 / same', 'CSV 3行目 / same'
   ]);
 });
@@ -370,7 +392,9 @@ test('invalid values remain isolated non-retryable failed rows with safe codes',
     assert.equal(item.attempts, 0);
     assert.match(item.errorCode, /^CSV_ROW_/);
     assert.match(item.error, new RegExp(`CSV ${index + 3}行目:`));
+    assert.match(item.runtime.errorId, /^import\./);
     assert.deepEqual(plain(item.runtime), {
+      sourceNumber: index + 3, errorId: item.runtime.errorId,
       originalFile: null, uploadFile: null, previewUrl: ''
     });
   });
@@ -399,7 +423,7 @@ test('row validation accepts documented boundary values and defaults', () => {
   assert.deepEqual(plain(items[0].links), ['https://one.example', 'https://two.example']);
   assert.equal(items[1].lat, null);
   assert.equal(items[1].lng, null);
-  assert.equal(items[1].status, '保留');
+  assert.equal(items[1].status, 'on_hold');
 });
 
 test('tags and links support alternate input, preserve order, and deduplicate safely', () => {

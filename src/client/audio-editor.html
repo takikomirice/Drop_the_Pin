@@ -1,0 +1,1357 @@
+<template data-dtp-audio-editor-boundary="start"></template>
+<style>
+#audio-editor-overlay {
+  --hae-surface:var(--color-surface-raised,#fff);
+  --hae-text:var(--text,#24313d);
+  --hae-muted:var(--text-sub,#465d6d);
+  --hae-line:var(--edge,#49647826);
+  --hae-accent:var(--accent,#406989);
+  --hae-accent-soft:var(--minor,#dae7eea6);
+  --hae-focus:var(--focus,#ba4f00);
+  --hae-warning:var(--warning,#8a4b00);
+  --hae-warning-bg:color-mix(in srgb,var(--hae-warning) 12%,transparent);
+}
+.hae-app, .hae-app *, .hae-help-dialog, .hae-help-dialog * { box-sizing:border-box; }
+.hae-app [hidden], .hae-help-dialog[hidden], .hae-help-dialog [hidden] { display:none !important; }
+[data-hemisphere-audio-editor] { margin:0; color:var(--hae-text); font-family:system-ui,-apple-system,"Segoe UI",sans-serif; }
+.hae-app button,.hae-app input,.hae-help-dialog button { font:inherit; }
+.hae-app button,.hae-help-dialog button { -webkit-tap-highlight-color:transparent; }
+.hae-app svg,.hae-help-dialog svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; }
+.hae-svg-defs { position:absolute; width:0; height:0; overflow:hidden; }
+.audio-editor-sheet { width:var(--rail,clamp(338px,27vw,396px)); max-height:calc(100dvh - 28px); padding:0; }
+.audio-editor-sheet-header { display:flex; flex:none; align-items:center; justify-content:space-between; gap:12px; padding:6px 12px; border-bottom:1px solid var(--hae-line); }
+.audio-editor-sheet-header svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; }
+.audio-editor-sheet-header .sheet-title { min-width:0; margin:0; }
+.audio-editor-sheet-content { scrollbar-width:thin; overscroll-behavior:contain; }
+.hae-app,.hae-card { min-width:0; }
+.hae-empty,.hae-editor,.hae-status { padding:12px; }
+.hae-target { margin:0; padding:12px 12px 0; font-size:.88rem; font-weight:700; overflow-wrap:anywhere; }
+.hae-empty { display:grid; gap:12px; max-width:420px; min-height:176px; margin:auto; align-content:center; }
+.hae-empty-toolbar { display:flex; justify-content:flex-end; margin-bottom:-4px; }
+.hae-file-card { display:grid; grid-template-columns:44px 1fr; align-items:center; gap:6px 12px; min-height:88px; padding:12px; border:2px dashed var(--hae-accent); border-radius:10px; color:var(--hae-text); cursor:pointer; }
+.hae-file-card:hover { background:var(--hae-accent-soft); }.hae-file-card > svg { grid-row:span 2; width:34px; height:34px; color:var(--hae-accent); }
+.hae-file-card-formats { font-weight:750; letter-spacing:.02em; }.hae-file-card-limits { color:var(--hae-muted); font-size:.78rem; line-height:1.45; }
+.hae-visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+.hae-status { display:flex; align-items:center; justify-content:center; gap:10px; min-height:104px; color:var(--hae-muted); text-align:center; }.hae-status-error { color:var(--danger,#8a2626); }.hae-status-error .hae-icon-button { color:inherit; }
+.hae-spinner { animation:hae-spin 1s linear infinite; } @keyframes hae-spin { to { transform:rotate(360deg); } }
+.hae-file-bar { display:flex; align-items:center; min-width:0; justify-content:space-between; gap:12px; padding-bottom:10px; border-bottom:1px solid var(--hae-line); }
+.hae-file-info { flex:1; min-width:0; }.hae-file-info strong,.hae-file-info span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.hae-file-info strong { font-size:.95rem; }.hae-file-info span { margin-top:3px; color:var(--hae-muted); font-size:.8rem; }.hae-file-actions,.hae-operation-bar { display:flex; flex:none; min-width:0; max-width:100%; gap:8px; }
+.hae-warning,.hae-encode-message { margin:10px 0 0; padding:7px 9px; border-left:3px solid var(--hae-warning); background:var(--hae-warning-bg); color:var(--hae-text); font-size:.8rem; line-height:1.4; white-space:pre-line; }
+.hae-editor-layout { display:flex; flex-direction:column; gap:10px; margin-top:10px; }
+.hae-editor-layout > * { min-width:0; max-width:100%; }
+.hae-wave-panel,.hae-detail-panel,.hae-detail-waveform { min-width:0; max-width:100%; position:relative; }.hae-wave-panel,.hae-detail-waveform { overflow:hidden; border:1px solid var(--hae-line); border-radius:9px; background:var(--hae-accent-soft); }
+.hae-waveform { display:block; width:100%; height:100%; }.hae-full-panel { height:60px; touch-action:none; user-select:none; }.hae-full-panel .hae-waveform { min-height:0; }.hae-detail-waveform { height:96px; touch-action:none; user-select:none; }.hae-detail-waveform .hae-waveform { position:absolute; inset:0; }
+.hae-playhead { position:absolute; z-index:2; top:0; bottom:0; width:22px; transform:translateX(-50%); }.hae-playhead::before { content:""; position:absolute; top:0; bottom:0; left:50%; width:3px; transform:translateX(-50%); border-radius:2px; background:#ba4f00; box-shadow:0 0 0 1px #fff8; }.hae-playhead::after { content:""; position:absolute; top:4px; left:50%; width:12px; height:12px; transform:translateX(-50%) rotate(45deg); border:2px solid #ba4f00; border-radius:2px; background:#fff; }.hae-full-playhead { cursor:ew-resize; touch-action:none; }.hae-detail-playhead { pointer-events:none; }
+.hae-ruler { position:relative; height:26px; overflow:hidden; border-bottom:1px solid var(--hae-line); }.hae-ruler-tick { position:absolute; top:5px; height:21px; border-left:1px solid #9aacb7; color:var(--hae-muted); font-size:.67rem; padding-left:3px; font-variant-numeric:tabular-nums; white-space:nowrap; }.hae-ruler-tick:not(.hae-ruler-major) { height:9px; top:17px; }.hae-ruler-tick.hae-ruler-edge { transform:translateX(-100%); padding-right:3px; border-left:0; border-right:1px solid #9aacb7; }
+.hae-selection { position:absolute; z-index:2; top:10px; bottom:10px; display:flex; align-items:stretch; min-width:2px; border:2px solid var(--hae-accent); border-radius:6px; background:transparent; cursor:grab; outline-offset:3px; touch-action:none; }.hae-selection:active { cursor:grabbing; }.hae-selection-fill { flex:1; }.hae-handle { position:absolute; top:50%; z-index:1; width:44px; height:44px; transform:translateY(-50%); cursor:ew-resize; touch-action:none; }.hae-handle::after { content:""; position:absolute; top:5px; bottom:5px; left:19px; width:6px; border-radius:3px; background:var(--hae-accent); box-shadow:0 0 0 1px #fff; }.hae-handle-start { left:0; }.hae-handle-end { right:0; }
+.hae-full-controls,.hae-operation-bar,.hae-time-row,.hae-history,.hae-footer {
+  display:flex; gap:6px; align-items:center; min-width:0;
+}
+.hae-full-controls { flex-wrap:wrap; }
+.hae-full-time-row { display:grid; margin-left:auto; font-size:.78rem; font-variant-numeric:tabular-nums; }
+.hae-full-time-row span { display:flex; align-items:center; gap:4px; }
+.hae-full-time-row svg { width:16px; height:16px; color:var(--hae-muted); }
+.hae-icon-button {
+  display:flex; flex:none; align-items:center; justify-content:center; gap:4px;
+  width:44px; min-height:44px; padding:0; border:1px solid transparent; border-radius:12px;
+  background:transparent; color:var(--hae-accent); font-weight:700; cursor:pointer;
+}
+.hae-icon-button:hover,.hae-trim { background:var(--hae-accent-soft); border-color:var(--hae-line); }
+.hae-icon-button-primary,.hae-icon-button-primary:hover,.hae-auto-switch input:checked + .hae-auto-track {
+  background:var(--hae-accent); color:var(--on-accent,#fff); border-color:var(--hae-accent);
+}
+.hae-icon-button:disabled { cursor:default; opacity:.45; }
+.hae-app .hae-label { width:auto; flex:1; min-width:0; font-size:.82rem; font-weight:700; padding:0 6px; }
+.hae-label svg { flex:none; }
+.hae-app .hae-trim { width:100%; flex:none; }
+.hae-clip { display:grid; gap:6px; padding-top:6px; border-top:1px solid var(--hae-line); }
+.hae-clip p { margin:0; font-size:.8rem; color:var(--hae-muted); }
+.hae-history { gap:0; font-size:.78rem; }
+.hae-history label { flex:1; min-width:0; }
+.hae-history button { font-size:1.2rem; }
+.hae-time-row > div { flex:1; min-width:0; font-size:.78rem; font-weight:700; }
+.hae-stepper { display:grid; grid-template-columns:minmax(32px,1fr) 66px minmax(32px,1fr); align-items:center; margin-top:4px; background:var(--hae-accent-soft); border-radius:12px; }
+.hae-app [data-hae-mark] { width:100%; font-size:.78rem; }
+.hae-stepper button { width:100%; font-size:1.1rem; }
+.hae-app .hae-time-input { width:100%; min-width:0; min-height:36px; padding:0; border:0; border-radius:7px; text-align:center; background:transparent; color:var(--hae-text); font:700 13px ui-monospace,Consolas,monospace; cursor:ew-resize; touch-action:pan-y; }
+.hae-history .hae-time-input { width:74px; }
+.hae-time-input:focus { background:var(--hae-surface); cursor:text; }
+.hae-footer { position:sticky; bottom:0; z-index:3; margin:0 -12px -12px; padding:8px 12px; border-top:1px solid var(--hae-line); background:rgb(var(--frost,255 255 253) / .97); }
+.hae-footer [data-hae-cancel] { flex:none; }
+.hae-summary { margin:0; font-size:.78rem; color:var(--hae-muted); text-align:right; font-variant-numeric:tabular-nums; }
+.hae-result { display:grid; gap:7px; min-width:0; max-width:100%; padding-top:10px; border-top:1px solid var(--hae-line); }.hae-result-name,.hae-result-meta { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.78rem; }.hae-result-name { font-weight:700; }.hae-result-meta { color:var(--hae-muted); }.hae-result-audio { display:block; width:100%; min-width:0; max-width:100%; height:34px; }
+.hae-loudness-panel { display:grid; min-width:0; gap:7px; border-top:1px solid var(--hae-line); padding-top:6px; }
+.hae-loudness-top { display:flex; min-width:0; align-items:center; justify-content:space-between; gap:7px; }.hae-auto-switch { position:relative; display:inline-flex; flex:none; cursor:pointer; }.hae-auto-switch input { position:absolute; opacity:0; inline-size:1px; block-size:1px; }.hae-auto-track { display:grid; width:68px; min-height:44px; place-items:center; box-sizing:border-box; padding:0 9px; border:1px solid #9aacb7; border-radius:7px; background:transparent; color:var(--hae-muted); font-size:.72rem; font-weight:750; letter-spacing:.04em; transition:border-color .14s ease,background .14s ease,color .14s ease; }.hae-auto-switch input:focus-visible + .hae-auto-track { outline:3px solid var(--hae-focus); outline-offset:2px; }.hae-auto-switch input:disabled + .hae-auto-track { border-color:#bbc8cf; background:#e2e8ec; color:#778892; opacity:.65; cursor:not-allowed; }.hae-loudness-status { min-width:0; color:var(--hae-muted); font-size:.72rem; overflow-wrap:anywhere; }.hae-preset-group { display:grid; grid-template-columns:1fr 1fr 1fr; min-width:0; margin:0; padding:0; border:1px solid var(--hae-line); border-radius:7px; overflow:hidden; }.hae-segment-input { position:absolute; opacity:0; inline-size:1px; block-size:1px; }.hae-preset-group label { display:grid; min-height:32px; min-width:0; place-items:center; border-right:1px solid var(--hae-line); color:var(--hae-muted); font-size:.76rem; font-weight:700; cursor:pointer; }.hae-preset-group label:last-child { border-right:0; }.hae-segment-input:checked + label { background:var(--hae-accent-soft); color:var(--hae-accent); box-shadow:inset 0 -3px 0 var(--hae-accent); }.hae-segment-input:focus-visible + label { outline:3px solid var(--hae-focus); outline-offset:-3px; }.hae-segment-input:disabled + label { opacity:.6; cursor:not-allowed; }.hae-manual-gain { display:grid; grid-template-columns:minmax(0,1fr) auto 44px; align-items:center; gap:7px; min-width:0; }.hae-manual-gain input { width:100%; min-width:0; accent-color:var(--hae-accent); }.hae-manual-gain output { min-width:43px; color:var(--hae-text); font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:.75rem; font-variant-numeric:tabular-nums; white-space:nowrap; }.hae-manual-reset { width:44px; height:44px; }.hae-manual-reset svg { width:18px; height:18px; }
+.hae-help-dialog { position:fixed; inset:20px auto auto 20px; margin:0; width:var(--rail,clamp(338px,27vw,396px)); max-width:none; max-height:calc(100dvh - 54px); background:var(--hae-surface); padding:0; overflow:hidden; border:1px solid var(--hae-line); border-radius:12px; color:var(--hae-text); box-shadow:0 12px 35px #24313d40; }.hae-help-dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr); }.hae-help-dialog::backdrop { background:#24313d78; }.hae-help-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 14px; border-bottom:1px solid var(--hae-line); }.hae-help-heading h2 { margin:0; font-size:1rem; }.hae-help-content { display:grid; min-width:0; gap:16px; padding:14px 18px 18px; overflow-x:hidden; overflow-y:auto; color:var(--hae-muted); font-size:.9rem; line-height:1.45; }.hae-help-section { display:grid; min-width:0; gap:8px; }.hae-help-section h3 { margin:0; color:var(--hae-text); font-size:.95rem; }.hae-help-icon-list { display:grid; grid-template-columns:minmax(0,1fr); gap:7px 16px; min-width:0; }.hae-help-icon-item { display:grid; grid-template-columns:28px minmax(0,1fr); align-items:center; gap:8px; min-width:0; }.hae-help-icon-item > svg { width:24px; height:24px; color:var(--hae-accent); }.hae-help-icon-item p,.hae-help-copy p { min-width:0; margin:0; }.hae-help-icon-item strong,.hae-help-icon-item span { display:block; overflow-wrap:anywhere; }.hae-help-icon-item strong { color:var(--hae-text); font-size:.9rem; }.hae-help-icon-item span { margin-top:1px; }.hae-help-copy { display:grid; gap:3px; }
+#audio-editor-overlay :focus-visible { outline:3px solid var(--hae-focus); outline-offset:-3px; }
+@media (max-width:760px) {
+  .audio-editor-sheet { width:100%; }
+  .hae-help-dialog { inset:auto 0 0; width:100%; border-radius:23px 23px 0 0; padding-bottom:env(safe-area-inset-bottom); }
+}
+@media (prefers-reduced-motion:reduce) { .hae-app *,.hae-app *::before,.hae-app *::after,.hae-help-dialog *,.hae-help-dialog *::before,.hae-help-dialog *::after { scroll-behavior:auto!important; transition:none!important; animation:none!important; } }
+</style>
+
+<div id="audio-editor-overlay" class="sheet-overlay" role="dialog" aria-modal="true" aria-labelledby="hae-editor-title">
+  <div class="sheet-body audio-editor-sheet dialog-scroll-frame">
+    <div class="audio-editor-sheet-header dialog-scroll-header">
+      <div id="hae-editor-title" class="sheet-title" data-i18n="edit.audio.title">Edit audio</div>
+      <button class="hae-icon-button" type="button" data-hae-overlay-close data-overlay-initial-focus data-i18n-aria-label="edit.audio.close" aria-label="Close audio editor"><svg aria-hidden="true"><use href="#hae-icon-close"></use></svg></button>
+    </div>
+    <div class="audio-editor-sheet-content dialog-scroll-content">
+    <svg class="hae-svg-defs" aria-hidden="true" focusable="false">
+      <symbol id="hae-icon-audio" viewBox="0 0 24 24"><path d="M14 4v11.5a3.5 3.5 0 1 1-2-3.16V7l8-2v8.5a3.5 3.5 0 1 1-2-3.16V2z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="hae-icon-folder" viewBox="0 0 24 24"><path d="M3 6.5h6l2 2h10v9.75A1.75 1.75 0 0 1 19.25 20h-14A1.75 1.75 0 0 1 3.5 18.25V6.5Z"/><path d="M3.5 9h17"/></symbol>
+      <symbol id="hae-icon-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.8 9.2a2.35 2.35 0 1 1 3.72 1.91c-.98.73-1.52 1.13-1.52 2.39"/><path d="M12 16.7h.01"/></symbol>
+      <symbol id="hae-icon-play" viewBox="0 0 24 24"><path d="m9 6 8 6-8 6V6Z" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="hae-icon-stop" viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" stroke="none"/></symbol>
+      <symbol id="hae-icon-check" viewBox="0 0 24 24"><path d="m6 12 3.5 3.5L18 7"/><circle cx="12" cy="12" r="8.5"/></symbol>
+      <symbol id="hae-icon-adjust" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/><circle cx="9" cy="7" r="1.5" fill="currentColor"/><circle cx="15" cy="12" r="1.5" fill="currentColor"/><circle cx="11" cy="17" r="1.5" fill="currentColor"/></symbol>
+      <symbol id="hae-icon-close" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17"/></symbol>
+      <symbol id="hae-icon-rewind" viewBox="0 0 24 24"><path d="m11 7-5 5 5 5M18 7l-5 5 5 5"/></symbol>
+      <symbol id="hae-icon-start" viewBox="0 0 24 24"><path d="M7 5v14M17 7l-5 5 5 5"/></symbol>
+      <symbol id="hae-icon-end" viewBox="0 0 24 24"><path d="M17 5v14M7 7l5 5-5 5"/></symbol>
+      <symbol id="hae-icon-span" viewBox="0 0 24 24"><path d="M5 12h14m-3-3 3 3-3 3M8 9l-3 3 3 3"/></symbol>
+      <symbol id="hae-icon-position" viewBox="0 0 24 24"><path d="M12 5v14M8 8l4-3 4 3"/></symbol>
+      <symbol id="hae-icon-total" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="hae-icon-spinner" viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 1-7.3 4.7"/></symbol>
+    </svg>
+
+    <section class="hae-app" data-hemisphere-audio-editor>
+      <section class="hae-card" data-i18n-aria-label="edit.audio.editor" aria-label="Audio editor">
+        <p class="hae-target" data-hae-target hidden></p>
+        <section class="hae-empty" data-hae-empty>
+          <div class="hae-empty-toolbar"><button class="hae-icon-button" type="button" data-hae-help-open data-i18n-aria-label="edit.audio.openHelp" aria-label="Open help"><svg aria-hidden="true"><use href="#hae-icon-help"></use></svg></button></div>
+          <label class="hae-file-card" for="hae-audio-file" aria-describedby="hae-input-limits">
+            <svg aria-hidden="true"><use href="#hae-icon-audio"></use></svg>
+            <span class="hae-file-card-formats">M4A / MP3 / WAV</span>
+            <span id="hae-input-limits" class="hae-file-card-limits">5min / 50MB recommended<br>10min / 200MB max</span>
+          </label>
+          <input id="hae-audio-file" class="hae-visually-hidden" type="file" accept="audio/mp4,audio/mpeg,audio/wav,.m4a,.mp3,.wav">
+        </section>
+
+        <section class="hae-status" data-hae-loading hidden aria-live="polite"><svg class="hae-spinner" aria-hidden="true"><use href="#hae-icon-spinner"></use></svg><span data-hae-loading-file></span></section>
+        <section class="hae-status hae-status-error" data-hae-error hidden aria-live="assertive"><span data-hae-error-message></span><button class="hae-icon-button" type="button" data-hae-error-choose data-i18n-aria-label="edit.audio.choose" aria-label="Choose another audio file"><svg aria-hidden="true"><use href="#hae-icon-folder"></use></svg></button></section>
+
+        <section class="hae-editor" data-hae-editor hidden data-i18n-aria-label="edit.audio.range" aria-label="Edit audio range">
+          <header class="hae-file-bar">
+            <div class="hae-file-info"><strong data-hae-file-name></strong><span data-hae-file-meta></span></div>
+            <div class="hae-file-actions"><button class="hae-icon-button" type="button" data-hae-choose-another data-i18n-aria-label="edit.audio.choose" aria-label="Choose another audio file"><svg aria-hidden="true"><use href="#hae-icon-folder"></use></svg></button><button class="hae-icon-button" type="button" data-hae-help-open data-i18n-aria-label="edit.audio.openHelp" aria-label="Open help"><svg aria-hidden="true"><use href="#hae-icon-help"></use></svg></button></div>
+          </header>
+          <p class="hae-warning" data-hae-warning hidden></p>
+
+          <div class="hae-editor-layout" data-hae-editor-layout>
+            <section class="hae-wave-panel hae-full-panel" data-hae-full-panel data-i18n-aria-label="edit.audio.fullWave" aria-label="Full waveform">
+              <canvas class="hae-waveform" data-hae-waveform="full" data-i18n-aria-label="edit.audio.overview" aria-label="Full waveform. Click or drag to seek."></canvas>
+              <div class="hae-playhead hae-full-playhead" data-hae-full-playhead role="slider" tabindex="0" data-i18n-aria-label="edit.audio.playhead" aria-label="Playback position"></div>
+            </section>
+            <section class="hae-detail-panel" data-hae-detail-panel data-i18n-aria-label="edit.audio.detailWave" aria-label="Detailed waveform">
+              <div class="hae-ruler" aria-hidden="true" data-hae-ruler></div>
+              <div class="hae-detail-waveform" data-hae-range-track>
+                <canvas class="hae-waveform" data-hae-waveform="detail" data-i18n-aria-label="edit.audio.detail" aria-label="Selection waveform"></canvas>
+                <div class="hae-playhead hae-detail-playhead" data-hae-detail-playhead aria-hidden="true"></div>
+                <div class="hae-selection" data-hae-selection tabindex="0" role="button" data-i18n-aria-label="edit.audio.move" aria-label="Move selection" aria-describedby="hae-range-instructions"><span class="hae-handle hae-handle-start" data-hae-handle="start" tabindex="0" role="slider" data-i18n-aria-label="edit.audio.start" aria-label="Selection start"></span><span class="hae-selection-fill" aria-hidden="true"></span><span class="hae-handle hae-handle-end" data-hae-handle="end" tabindex="0" role="slider" data-i18n-aria-label="edit.audio.end" aria-label="Selection end"></span></div>
+              </div>
+              <span id="hae-range-instructions" class="hae-visually-hidden" data-i18n="edit.audio.rangeHelp">Drag the center to move the selection or the handles to change its range.</span><span id="hae-time-instructions" class="hae-visually-hidden" data-i18n="edit.audio.timeHelp">Click a number to type or drag left or right to adjust by 0.1 seconds. Hold Shift for one-second steps.</span>
+            </section>
+            <section class="hae-full-controls" data-hae-full-controls data-i18n-aria-label="edit.audio.controls" aria-label="Playback controls">
+              <button class="hae-icon-button hae-label hae-icon-button-primary" type="button" data-hae-play="selection" data-i18n-aria-label="edit.audio.playSelection" aria-label="Play selection" aria-pressed="false"><svg aria-hidden="true"><use href="#hae-icon-play"></use></svg><span data-i18n="edit.audio.playSelection">Play selection</span></button>
+              <div class="hae-operation-bar" data-i18n-aria-label="edit.audio.controls" aria-label="Playback controls"><button class="hae-icon-button" type="button" data-hae-reset-playhead data-i18n-aria-label="edit.audio.rewind" aria-label="Return to the start"><svg aria-hidden="true"><use href="#hae-icon-rewind"></use></svg></button><button class="hae-icon-button" type="button" data-hae-play="full" data-i18n-aria-label="edit.audio.playFull" aria-label="Play from current position" aria-pressed="false"><svg aria-hidden="true"><use href="#hae-icon-play"></use></svg></button></div>
+              <div class="hae-full-time-row"><span data-i18n-aria-label="edit.audio.position" aria-label="Current position"><svg aria-hidden="true"><use href="#hae-icon-position"></use></svg><output data-hae-playhead></output></span><span data-i18n-aria-label="edit.audio.total" aria-label="Total duration"><svg aria-hidden="true"><use href="#hae-icon-total"></use></svg><output data-hae-total-time></output></span></div><span class="hae-visually-hidden" data-hae-playback-status aria-live="polite"></span>
+            </section>
+            <button type="button" class="hae-icon-button hae-label hae-trim" data-hae-trim aria-controls="hae-clip" aria-expanded="false"><svg aria-hidden="true"><use href="#hae-icon-adjust"></use></svg><span>Edit audio range</span></button>
+            <section id="hae-clip" class="hae-clip" data-hae-range-controls data-i18n-aria-label="edit.audio.rangeControls" aria-label="Clip controls" hidden>
+              <p data-hae-limits data-i18n="edit.audio.limits">Select between 0.5 and 120 seconds.</p>
+              <div class="hae-history">
+                <label><span data-i18n="edit.audio.length">Clip length</span> <input class="hae-time-input" data-hae-duration type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-i18n-aria-label="edit.audio.duration" aria-label="Selection duration" aria-describedby="hae-time-instructions"></label>
+                <button type="button" class="hae-icon-button" data-hae-undo aria-label="Undo" data-i18n-aria-label="edit.undo">↶</button>
+                <button type="button" class="hae-icon-button" data-hae-redo aria-label="Redo" data-i18n-aria-label="edit.audio.redo">↷</button>
+                <button type="button" class="hae-icon-button" data-hae-reset aria-label="Reset edits" data-i18n-aria-label="edit.audio.reset">⟲</button>
+              </div>
+              <div class="hae-time-row">
+                  <div>
+                    <label id="hae-start-label" for="hae-start" data-i18n="edit.audio.startTime">Start time</label>
+                    <div class="hae-stepper">
+                      <button type="button" class="hae-icon-button" data-hae-step="start-minus" aria-labelledby="hae-start-label hae-start-minus"><span id="hae-start-minus">−</span></button>
+                      <input id="hae-start" class="hae-time-input" data-hae-start-time type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-i18n-aria-label="edit.audio.startTime" aria-label="Start time" aria-describedby="hae-time-instructions">
+                      <button type="button" class="hae-icon-button" data-hae-step="start-plus" aria-labelledby="hae-start-label hae-start-plus"><span id="hae-start-plus">+</span></button>
+                    </div>
+                    <button type="button" class="hae-icon-button" data-hae-mark="start" data-i18n="edit.audio.startHere">Start here</button>
+                  </div>
+                  <div>
+                    <label id="hae-end-label" for="hae-end" data-i18n="edit.audio.endTime">End time</label>
+                    <div class="hae-stepper">
+                      <button type="button" class="hae-icon-button" data-hae-step="end-minus" aria-labelledby="hae-end-label hae-end-minus"><span id="hae-end-minus">−</span></button>
+                      <input id="hae-end" class="hae-time-input" data-hae-end-time type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-i18n-aria-label="edit.audio.endTime" aria-label="End time" aria-describedby="hae-time-instructions">
+                      <button type="button" class="hae-icon-button" data-hae-step="end-plus" aria-labelledby="hae-end-label hae-end-plus"><span id="hae-end-plus">+</span></button>
+                    </div>
+                    <button type="button" class="hae-icon-button" data-hae-mark="end" data-i18n="edit.audio.endHere">End here</button>
+                  </div>
+              </div>
+            </section>
+              <section class="hae-loudness-panel" data-hae-loudness-panel data-i18n-aria-label="edit.audio.volume" aria-label="Volume">
+                <div class="hae-loudness-top"><strong data-i18n="edit.audio.volume">Volume</strong><label class="hae-auto-switch"><input type="checkbox" data-hae-loudness-enabled data-i18n-aria-label="edit.audio.auto" aria-label="Automatic volume adjustment" checked><span class="hae-auto-track" aria-hidden="true">AUTO</span></label><span class="hae-loudness-status" data-hae-loudness-status aria-live="polite"></span></div>
+                <fieldset class="hae-preset-group" data-hae-loudness-presets><legend class="hae-visually-hidden" data-i18n="edit.audio.target">Target volume</legend><input class="hae-segment-input" id="hae-preset-small" data-hae-loudness-preset type="radio" name="hae-loudness-preset" value="small" data-i18n-aria-label="edit.audio.quieter" aria-label="Quieter"><label for="hae-preset-small" data-i18n="edit.audio.low">Low</label><input class="hae-segment-input" id="hae-preset-medium" data-hae-loudness-preset type="radio" name="hae-loudness-preset" value="medium" data-i18n-aria-label="edit.audio.normal" aria-label="Normal" checked><label for="hae-preset-medium" data-i18n="edit.audio.normal">Normal</label><input class="hae-segment-input" id="hae-preset-large" data-hae-loudness-preset type="radio" name="hae-loudness-preset" value="large" data-i18n-aria-label="edit.audio.louder" aria-label="Louder"><label for="hae-preset-large" data-i18n="edit.audio.high">High</label></fieldset>
+                <div class="hae-manual-gain"><input data-hae-manual-gain type="range" min="-6" max="6" step="0.5" value="0" data-i18n-aria-label="edit.audio.gain" aria-label="Fine-tune volume"><output data-hae-manual-gain-value>0.0 dB</output><button class="hae-icon-button hae-manual-reset" type="button" data-hae-manual-reset data-i18n-aria-label="edit.audio.resetGain" aria-label="Reset adjustment"><svg aria-hidden="true"><use href="#hae-icon-adjust"></use></svg></button></div>
+              </section>
+            <p class="hae-summary" data-hae-summary></p>
+          </div>
+          <p class="hae-encode-message" data-hae-encode-message hidden aria-live="polite"></p>
+              <section class="hae-result" data-hae-result hidden data-i18n-aria-label="edit.audio.result" aria-label="Generated MP3"><span class="hae-result-name" data-hae-result-name></span><span class="hae-result-meta" data-hae-result-range></span><audio class="hae-result-audio" data-hae-result-audio controls controlsList="nodownload" preload="metadata" data-i18n-aria-label="edit.audio.preview" aria-label="Preview generated MP3"></audio><div class="hae-operation-bar"><button class="hae-icon-button hae-icon-button-primary hae-label" type="button" data-hae-use-result data-i18n-aria-label="edit.audio.use" aria-label="Use this audio"><svg aria-hidden="true"><use href="#hae-icon-check"></use></svg><span data-i18n="edit.audio.use">Use this audio</span></button><button class="hae-icon-button" type="button" data-hae-adjust data-i18n-aria-label="edit.audio.adjust" aria-label="Adjust selection"><svg aria-hidden="true"><use href="#hae-icon-adjust"></use></svg></button></div></section>
+          <div class="hae-footer" data-hae-footer>
+            <button class="hae-icon-button hae-label" type="button" data-hae-cancel data-i18n-aria-label="edit.audio.cancel" aria-label="Cancel and close audio"><span data-i18n="edit.discard">Discard</span></button>
+            <button class="hae-icon-button hae-label hae-icon-button-primary" type="button" data-hae-confirm data-i18n-aria-label="edit.audio.encode" aria-label="Create MP3 from selection"><svg aria-hidden="true"><use href="#hae-icon-check"></use></svg><span data-i18n="edit.audio.encode">Create MP3 from selection</span></button>
+          </div>
+        </section>
+      </section>
+    </section>
+    </div>
+  </div>
+
+    <dialog class="hae-help-dialog" data-hae-help-dialog aria-labelledby="hae-help-title">
+      <div class="hae-help-heading"><h2 id="hae-help-title" data-i18n="edit.audio.help">How to edit audio</h2><button class="hae-icon-button" type="button" data-hae-help-close data-i18n-aria-label="edit.audio.closeHelp" aria-label="Close help"><svg aria-hidden="true"><use href="#hae-icon-close"></use></svg></button></div>
+      <div class="hae-help-content">
+        <section class="hae-help-section" aria-labelledby="hae-help-icons-title">
+          <h3 id="hae-help-icons-title" data-i18n="edit.audio.icons">Icons</h3>
+          <div class="hae-help-icon-list" data-hae-help-icon-list>
+            <div class="hae-help-icon-item" data-hae-help-icon-item><svg aria-hidden="true"><use href="#hae-icon-folder"></use></svg><p><strong data-i18n="edit.audio.folder">Folder</strong><span data-i18n="edit.audio.choose">Choose another audio file</span></p></div>
+            <div class="hae-help-icon-item" data-hae-help-icon-item><svg aria-hidden="true"><use href="#hae-icon-rewind"></use></svg><p><strong data-i18n="edit.audio.back">Rewind</strong><span data-i18n="edit.audio.rewind">Return to the start</span></p></div>
+            <div class="hae-help-icon-item" data-hae-help-icon-item><svg aria-hidden="true"><use href="#hae-icon-play"></use></svg><p><strong data-i18n="edit.audio.toggle">Play / Stop</strong><span data-i18n="edit.audio.toggleHelp">Play all audio or the selection. Press again to stop.</span></p></div>
+            <div class="hae-help-icon-item" data-hae-help-icon-item><svg aria-hidden="true"><use href="#hae-icon-start"></use></svg><p><strong data-i18n="edit.audio.start">Selection start</strong><span data-i18n="edit.audio.startHelp">Start time of the clip</span></p></div>
+            <div class="hae-help-icon-item" data-hae-help-icon-item><svg aria-hidden="true"><use href="#hae-icon-end"></use></svg><p><strong data-i18n="edit.audio.end">Selection end</strong><span data-i18n="edit.audio.endHelp">End time of the clip</span></p></div>
+            <div class="hae-help-icon-item" data-hae-help-icon-item><svg aria-hidden="true"><use href="#hae-icon-span"></use></svg><p><strong data-i18n="edit.audio.arrows">Double arrow</strong><span data-i18n="edit.audio.length">Clip length</span></p></div>
+            <div class="hae-help-icon-item" data-hae-help-icon-item><svg aria-hidden="true"><use href="#hae-icon-check"></use></svg><p><strong data-i18n="edit.audio.check">Check mark</strong><span data-i18n="edit.audio.encodeHelp">Convert the selection to MP3</span></p></div>
+            <div class="hae-help-icon-item" data-hae-help-icon-item><svg aria-hidden="true"><use href="#hae-icon-close"></use></svg><p><strong>×</strong><span data-i18n="edit.audio.dismiss">Close audio</span></p></div>
+            <div class="hae-help-icon-item" data-hae-help-icon-item><svg aria-hidden="true"><use href="#hae-icon-adjust"></use></svg><p><strong data-i18n="edit.audio.settings">Adjust</strong><span data-i18n="edit.audio.adjustHelp">Change the range or settings</span></p></div>
+          </div>
+        </section>
+        <section class="hae-help-section" aria-labelledby="hae-help-waveform-title">
+          <h3 id="hae-help-waveform-title" data-i18n="edit.audio.waveHelp">Using the waveform</h3>
+          <div class="hae-help-copy"><p data-i18n="edit.audio.drag">Drag the middle of the selection to move it.</p><p data-i18n="edit.audio.resize">Drag either edge to change the start or end time.</p><p data-i18n="edit.audio.enterTime">Type a time or drag it left or right.</p></div>
+        </section>
+        <section class="hae-help-section" aria-labelledby="hae-help-loudness-title">
+          <h3 id="hae-help-loudness-title" data-i18n="edit.audio.volume">Volume</h3>
+          <div class="hae-help-copy"><p data-i18n="edit.audio.autoHelp">AUTO balances the volume across recordings.</p><p data-i18n="edit.audio.levelHelp">Choose Low, Normal or High, then fine-tune the volume with the slider.</p></div>
+        </section>
+        <section class="hae-help-section" aria-labelledby="hae-help-trim-title">
+          <h3 id="hae-help-trim-title" data-i18n="edit.audio.trim">Trimming</h3>
+          <div class="hae-help-copy"><p data-i18n="edit.audio.limits">Select between 0.5 and 120 seconds.</p><p data-i18n="edit.audio.wait">Longer recordings may take more time to convert to MP3.</p><p data-i18n="edit.audio.privacy">Audio is processed in your browser only.</p></div>
+        </section>
+      </div>
+    </dialog>
+</div>
+
+<script>
+(function (global) {
+  'use strict';
+
+  var MIN_SELECTION = 0.5;
+  var INITIAL_SELECTION_DURATION = 30;
+  var MAX_SELECTION_DURATION = 120;
+  var OVERVIEW_THRESHOLD_DURATION = 120;
+  var VIEWPORT_TIERS = Object.freeze([
+    Object.freeze({ maxSelection: 30, duration: 120 }),
+    Object.freeze({ maxSelection: 90, duration: 180 }),
+    Object.freeze({ maxSelection: 120, duration: 240 })
+  ]);
+  var DURATION_EPSILON = 0.000001;
+  var WARN_SIZE = 50 * 1024 * 1024;
+  var MAX_SIZE = 200 * 1024 * 1024;
+  var MAX_OUTPUT_SIZE = 4 * 1024 * 1024;
+  var WARN_DURATION = 300;
+  var MAX_DURATION = 600;
+  // BS.1770-style analysis uses a fixed 48kHz analysis rate, K-weighting,
+  // 400ms blocks / 100ms steps, and the usual -70 LUFS absolute / -10 LU relative gates.
+  var LOUDNESS_PRESETS = Object.freeze({ small: -20, medium: -18, large: -16 });
+  var LOUDNESS_ANALYSIS_RATE = 48000;
+  var LOUDNESS_ABSOLUTE_GATE = -70;
+  var LOUDNESS_RELATIVE_GATE = -10;
+  var AUTO_GAIN_MIN_DB = -24;
+  var AUTO_GAIN_MAX_DB = 12;
+  var MANUAL_GAIN_MIN_DB = -6;
+  var MANUAL_GAIN_MAX_DB = 6;
+  var SAMPLE_PEAK_LIMIT_DB = -1;
+  var initialized = false;
+  var root;
+  var elements = {};
+  var listeners = [];
+  var destroyHandler = null;
+  var destroying = false;
+  var importMode = false;
+  var drag = null;
+  var fullPointer = null;
+  var detailPointer = null;
+  var timePointer = null;
+  var timeInputEdit = null;
+  var helpLastFocus = null;
+  var trimOpen = false;
+  var importTarget = null;
+  var undoStack = [], redoStack = [], gainStart = null;
+  var themeObserver = null;
+  var state = createInitialState();
+  var audioContext = null;
+  var audioBuffer = null;
+  var activeSource = null;
+  var activeGainNode = null;
+  var activeSelectionAnalysis = null;
+  var selectionPlaybackPending = false;
+  var selectionPlaybackGeneration = 0;
+  var playbackStartedAt = 0;
+  var playbackOffset = 0;
+  var playbackEnd = 0;
+  var playbackTarget = '';
+  var playbackGeneration = 0;
+  var loadGeneration = 0;
+  var waveformPeaks = null;
+  var animationFrame = 0;
+  var encodeGeneration = 0;
+  var resultBlob = null;
+  var resultFileName = '';
+  var resultObjectUrl = '';
+  var resultMetadata = null;
+  var activeOutput = null;
+  var resultHandler = null;
+  var loudnessEnabled = true;
+  var loudnessPreset = 'medium';
+  var manualGainDb = 0;
+  var loudnessAnalysisGeneration = 0;
+  var loudnessAnalysisCache = {};
+  var loudnessAnalysisStatus = 'idle';
+
+  function createInitialState() {
+    return { mode: 'empty', mockMode: false, fileName: '', fileSizeBytes: 0, mimeType: '', detectedFormat: '', totalDuration: 0, selectionStart: 0, selectionEnd: 0, viewportStart: 0, viewportDuration: 0, playhead: 0, playbackMode: 'stopped', warningMessage: '', errorMessage: '', loudnessEnabled: loudnessEnabled, loudnessPreset: loudnessPreset, manualGainDb: manualGainDb };
+  }
+
+  function finiteNumber(value, fallback) { return typeof value === 'number' && Number.isFinite(value) ? value : fallback; }
+  function clamp(value, minimum, maximum) { return Math.min(Math.max(value, minimum), maximum); }
+  function byteAt(bytes, index) { return bytes && index < bytes.length ? bytes[index] : -1; }
+  function asciiAt(bytes, index, text) { for (var i = 0; i < text.length; i += 1) { if (byteAt(bytes, index + i) !== text.charCodeAt(i)) { return false; } } return true; }
+  function formatTime(seconds) { var safe = Math.max(0, roundTenth(seconds)); return String(Math.floor(safe / 60)).padStart(2, '0') + ':' + (safe % 60).toFixed(1).padStart(4, '0'); }
+  function roundTenth(value) { return Math.round(finiteNumber(value, 0) * 10) / 10; }
+  function parseTimeInput(value) {
+    var text = String(value == null ? '' : value).trim();
+    var match = /^(?:(\d+):(\d{1,2}(?:\.\d)?)|(\d+(?:\.\d)?))$/.exec(text);
+    if (!match) { return null; }
+    var seconds = match[3] == null ? Number(match[1]) * 60 + Number(match[2]) : Number(match[3]);
+    return Number.isFinite(seconds) && seconds >= 0 && (!match[2] || Number(match[2]) < 60) ? roundTenth(seconds) : null;
+  }
+
+  function normalizeSelection(start, end, totalDuration) {
+    var total = Math.max(finiteNumber(totalDuration, MIN_SELECTION), MIN_SELECTION);
+    var minimum = Math.min(MIN_SELECTION, total);
+    var maximum = Math.min(MAX_SELECTION_DURATION, total);
+    var rawStart = finiteNumber(start, 0);
+    var rawEnd = finiteNumber(end, rawStart + minimum);
+    var normalizedStart = clamp(rawStart, 0, total - minimum);
+    var normalizedEnd = clamp(rawEnd, 0, total);
+    if (rawEnd - rawStart > maximum && rawEnd >= total) { return { start: total - maximum, end: total }; }
+    if (normalizedEnd < normalizedStart) { normalizedEnd = normalizedStart + minimum; }
+    if (normalizedEnd - normalizedStart < minimum) { normalizedEnd = normalizedStart + minimum; }
+    if (normalizedEnd - normalizedStart > maximum) { normalizedEnd = normalizedStart + maximum; }
+    if (normalizedEnd > total) { normalizedEnd = total; normalizedStart = Math.max(0, normalizedEnd - Math.min(maximum, Math.max(minimum, normalizedEnd - normalizedStart))); }
+    return { start: normalizedStart, end: normalizedEnd };
+  }
+
+  function moveSelection(start, end, delta, totalDuration) {
+    var current = normalizeSelection(start, end, totalDuration);
+    var total = Math.max(finiteNumber(totalDuration, MIN_SELECTION), MIN_SELECTION);
+    var span = current.end - current.start;
+    var nextStart = clamp(current.start + finiteNumber(delta, 0), 0, total - span);
+    return { start: nextStart, end: nextStart + span };
+  }
+
+  function viewportDurationForSelection(selectionDuration, totalDuration) {
+    var total = Math.max(0, finiteNumber(totalDuration, 0));
+    var selected = Math.max(0, finiteNumber(selectionDuration, 0));
+    var tier = VIEWPORT_TIERS[VIEWPORT_TIERS.length - 1];
+    for (var index = 0; index < VIEWPORT_TIERS.length; index += 1) {
+      if (selected <= VIEWPORT_TIERS[index].maxSelection + DURATION_EPSILON) { tier = VIEWPORT_TIERS[index]; break; }
+    }
+    return Math.min(total, tier.duration);
+  }
+
+  function createViewport(totalDuration, start, requestedDuration) {
+    var total = Math.max(0, finiteNumber(totalDuration, 0));
+    var duration = clamp(finiteNumber(requestedDuration, Math.min(OVERVIEW_THRESHOLD_DURATION, total)), 0, total);
+    var normalizedStart = clamp(finiteNumber(start, 0), 0, Math.max(0, total - duration));
+    return { start: Math.round(normalizedStart * 1000000) / 1000000, duration: duration };
+  }
+
+  function viewportForSelection(selectionStart, selectionEnd, totalDuration, currentViewport) {
+    var total = Math.max(0, finiteNumber(totalDuration, 0));
+    var selection = normalizeSelection(selectionStart, selectionEnd, total);
+    var duration = viewportDurationForSelection(selection.end - selection.start, total);
+    var currentStart = finiteNumber(currentViewport && currentViewport.start, 0);
+    var currentDuration = finiteNumber(currentViewport && currentViewport.duration, 0);
+    var nextStart = currentStart;
+    if (Math.abs(currentDuration - duration) > DURATION_EPSILON) {
+      nextStart = (selection.start + selection.end) / 2 - duration / 2;
+    } else if (selection.start < currentStart - DURATION_EPSILON) {
+      nextStart = selection.start;
+    } else if (selection.end > currentStart + duration + DURATION_EPSILON) {
+      nextStart = selection.end - duration;
+    }
+    return createViewport(total, nextStart, duration);
+  }
+
+  function initialSelection(duration) {
+    return { start: 0, end: duration > MAX_SELECTION_DURATION ? INITIAL_SELECTION_DURATION : finiteNumber(duration, 0) };
+  }
+  function validateFileSize(size) { return { rejected: size > MAX_SIZE, warning: size > WARN_SIZE && size <= MAX_SIZE }; }
+  function validateDuration(duration) { return { rejected: duration > MAX_DURATION, warning: duration > WARN_DURATION && duration <= MAX_DURATION }; }
+  function warningsFor(sizeWarning, durationWarning) { return (sizeWarning || durationWarning) ? 'edit.audio.warning' : ''; }
+
+  function trimAudioBuffer(source, startSeconds, endSeconds, createBuffer) {
+    if (!source || source.numberOfChannels < 1 || source.numberOfChannels > 2) { throw new Error(DtpI18n.t('edit.audio.channels')); }
+    var sampleRate = finiteNumber(source.sampleRate, 0);
+    if (!sampleRate || !source.length || typeof createBuffer !== 'function') { throw new Error(DtpI18n.t('edit.audio.sliceFailed')); }
+    var selection = normalizeSelection(startSeconds, endSeconds, source.length / sampleRate);
+    var startFrame = clamp(Math.round(selection.start * sampleRate), 0, source.length - 1);
+    var endFrame = clamp(Math.round(selection.end * sampleRate), startFrame + 1, source.length);
+    var target = createBuffer(source.numberOfChannels, endFrame - startFrame, sampleRate);
+    for (var channel = 0; channel < source.numberOfChannels; channel += 1) { target.getChannelData(channel).set(source.getChannelData(channel).subarray(startFrame, endFrame)); }
+    return target;
+  }
+
+  function createAnalysisBuffer(channels, length, sampleRate, data) {
+    return { numberOfChannels: channels, length: length, sampleRate: sampleRate, getChannelData: function (channel) { return data[channel]; } };
+  }
+
+  function resampleForLoudnessAnalysis(source) {
+    if (!source || source.numberOfChannels < 1 || source.numberOfChannels > 2 || !finiteNumber(source.sampleRate, 0) || !source.length) { return null; }
+    var length = Math.max(1, Math.round(source.length * LOUDNESS_ANALYSIS_RATE / source.sampleRate));
+    var channels = [];
+    for (var channel = 0; channel < source.numberOfChannels; channel += 1) {
+      var input = source.getChannelData(channel);
+      var output = new Float32Array(length);
+      for (var index = 0; index < length; index += 1) {
+        var position = index * source.sampleRate / LOUDNESS_ANALYSIS_RATE;
+        var lower = Math.min(input.length - 1, Math.floor(position));
+        var upper = Math.min(input.length - 1, lower + 1);
+        var fraction = position - lower;
+        var lowerValue = finiteNumber(input[lower], 0), upperValue = finiteNumber(input[upper], 0);
+        output[index] = lowerValue + (upperValue - lowerValue) * fraction;
+      }
+      channels.push(output);
+    }
+    return createAnalysisBuffer(source.numberOfChannels, length, LOUDNESS_ANALYSIS_RATE, channels);
+  }
+
+  function createBiquad(type, sampleRate, frequency, q, gainDb) {
+    var omega = 2 * Math.PI * frequency / sampleRate;
+    var cosine = Math.cos(omega), sine = Math.sin(omega), alpha = sine / (2 * q);
+    var b0, b1, b2, a0, a1, a2;
+    if (type === 'highshelf') {
+      var amplitude = Math.pow(10, gainDb / 40), rootAmplitude = Math.sqrt(amplitude);
+      b0 = amplitude * ((amplitude + 1) + (amplitude - 1) * cosine + 2 * rootAmplitude * alpha);
+      b1 = -2 * amplitude * ((amplitude - 1) + (amplitude + 1) * cosine);
+      b2 = amplitude * ((amplitude + 1) + (amplitude - 1) * cosine - 2 * rootAmplitude * alpha);
+      a0 = (amplitude + 1) - (amplitude - 1) * cosine + 2 * rootAmplitude * alpha;
+      a1 = 2 * ((amplitude - 1) - (amplitude + 1) * cosine);
+      a2 = (amplitude + 1) - (amplitude - 1) * cosine - 2 * rootAmplitude * alpha;
+    } else {
+      b0 = (1 + cosine) / 2; b1 = -(1 + cosine); b2 = b0;
+      a0 = 1 + alpha; a1 = -2 * cosine; a2 = 1 - alpha;
+    }
+    return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+  }
+
+  function filterBiquad(samples, coefficients) {
+    var output = new Float32Array(samples.length);
+    var inputOne = 0, inputTwo = 0, outputOne = 0, outputTwo = 0;
+    for (var index = 0; index < samples.length; index += 1) {
+      var input = finiteNumber(samples[index], 0);
+      var value = coefficients.b0 * input + coefficients.b1 * inputOne + coefficients.b2 * inputTwo - coefficients.a1 * outputOne - coefficients.a2 * outputTwo;
+      output[index] = Number.isFinite(value) ? value : 0;
+      inputTwo = inputOne; inputOne = input; outputTwo = outputOne; outputOne = value;
+    }
+    return output;
+  }
+
+  function applyKWeighting(source) {
+    if (!source || !source.length || !finiteNumber(source.sampleRate, 0)) { return null; }
+    // EBU Tech 3341 / BS.1770 reference filter breakpoints: +4dB shelf at 1681.974Hz,
+    // followed by the 38.135Hz high pass. Coefficients are calculated deterministically.
+    var shelf = createBiquad('highshelf', source.sampleRate, 1681.974, 0.707175, 4);
+    var highPass = createBiquad('highpass', source.sampleRate, 38.135, 0.500327, 0);
+    var channels = [];
+    for (var channel = 0; channel < source.numberOfChannels; channel += 1) { channels.push(filterBiquad(filterBiquad(source.getChannelData(channel), shelf), highPass)); }
+    return createAnalysisBuffer(source.numberOfChannels, source.length, source.sampleRate, channels);
+  }
+
+  function measureIntegratedLoudness(source) {
+    var weighted = applyKWeighting(source);
+    if (!weighted || !weighted.length) { return null; }
+    var blockLength = Math.max(1, Math.round(weighted.sampleRate * 0.4));
+    var stepLength = Math.max(1, Math.round(weighted.sampleRate * 0.1));
+    var starts = [];
+    if (weighted.length < blockLength) { starts.push(0); }
+    else { for (var start = 0; start + blockLength <= weighted.length; start += stepLength) { starts.push(start); } }
+    var blocks = [];
+    starts.forEach(function (blockStart) {
+      var blockEnd = Math.min(weighted.length, blockStart + blockLength);
+      var energy = 0;
+      for (var channel = 0; channel < weighted.numberOfChannels; channel += 1) {
+        var samples = weighted.getChannelData(channel);
+        var channelEnergy = 0;
+        for (var index = blockStart; index < blockEnd; index += 1) { var sample = finiteNumber(samples[index], 0); channelEnergy += sample * sample; }
+        energy += channelEnergy / Math.max(1, blockEnd - blockStart);
+      }
+      if (Number.isFinite(energy) && energy > 0) { blocks.push({ energy: energy, lufs: -0.691 + 10 * Math.log10(energy) }); }
+    });
+    var absolute = blocks.filter(function (block) { return block.lufs >= LOUDNESS_ABSOLUTE_GATE; });
+    if (!absolute.length) { return null; }
+    var preliminaryEnergy = absolute.reduce(function (total, block) { return total + block.energy; }, 0) / absolute.length;
+    var preliminaryLufs = -0.691 + 10 * Math.log10(preliminaryEnergy);
+    var gated = absolute.filter(function (block) { return block.lufs >= Math.max(LOUDNESS_ABSOLUTE_GATE, preliminaryLufs + LOUDNESS_RELATIVE_GATE); });
+    if (!gated.length) { return null; }
+    var integratedEnergy = gated.reduce(function (total, block) { return total + block.energy; }, 0) / gated.length;
+    var value = -0.691 + 10 * Math.log10(integratedEnergy);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  function measureSamplePeak(source) {
+    if (!source || !source.length || !source.numberOfChannels) { return { samplePeak: 0, samplePeakDb: null }; }
+    var peak = 0;
+    for (var channel = 0; channel < source.numberOfChannels; channel += 1) {
+      var samples = source.getChannelData(channel);
+      for (var index = 0; index < samples.length; index += 1) { peak = Math.max(peak, Math.abs(finiteNumber(samples[index], 0))); }
+    }
+    return { samplePeak: peak, samplePeakDb: peak > 0 && Number.isFinite(peak) ? 20 * Math.log10(peak) : null };
+  }
+
+  function analyzeLoudnessBuffer(source) {
+    var resampled = resampleForLoudnessAnalysis(source);
+    var peak = measureSamplePeak(source);
+    return { measuredLufs: measureIntegratedLoudness(resampled), samplePeakDb: Number.isFinite(peak.samplePeakDb) ? peak.samplePeakDb : null };
+  }
+
+  function normalizeManualGain(value) { return clamp(finiteNumber(value, 0), MANUAL_GAIN_MIN_DB, MANUAL_GAIN_MAX_DB); }
+  function calculateLoudnessGain(settings, analysis) {
+    var selectedPreset = settings && LOUDNESS_PRESETS[settings.preset] != null ? settings.preset : 'medium';
+    var targetLufs = LOUDNESS_PRESETS[selectedPreset];
+    var enabled = !settings || settings.enabled !== false;
+    var measuredLufs = analysis && Number.isFinite(analysis.measuredLufs) ? analysis.measuredLufs : null;
+    var samplePeakDb = analysis && Number.isFinite(analysis.samplePeakDb) ? analysis.samplePeakDb : null;
+    var autoGainDb = enabled && measuredLufs !== null ? clamp(targetLufs - measuredLufs, AUTO_GAIN_MIN_DB, AUTO_GAIN_MAX_DB) : 0;
+    var requestedGainDb = autoGainDb + normalizeManualGain(settings && settings.manualGainDb);
+    var peakSafeGainDb = samplePeakDb === null ? requestedGainDb : SAMPLE_PEAK_LIMIT_DB - samplePeakDb;
+    var appliedGainDb = Math.min(requestedGainDb, peakSafeGainDb);
+    if (!Number.isFinite(appliedGainDb)) { appliedGainDb = 0; }
+    return { targetLufs: targetLufs, measuredLufs: measuredLufs, autoGainDb: autoGainDb, manualGainDb: normalizeManualGain(settings && settings.manualGainDb), appliedGainDb: appliedGainDb, samplePeakDb: samplePeakDb, peakLimited: peakSafeGainDb < requestedGainDb - 0.000001 };
+  }
+
+  function applyGainToAudioBuffer(source, gainDb, createBuffer) {
+    if (!source || !source.numberOfChannels || typeof createBuffer !== 'function') { throw new TypeError(DtpI18n.t('edit.audio.gainFailed')); }
+    var safeGainDb = finiteNumber(gainDb, 0);
+    if (Math.abs(safeGainDb) < 0.0000001) { return source; }
+    var target = createBuffer(source.numberOfChannels, source.length, source.sampleRate);
+    var multiplier = Math.pow(10, safeGainDb / 20);
+    for (var channel = 0; channel < source.numberOfChannels; channel += 1) {
+      var input = source.getChannelData(channel), output = target.getChannelData(channel);
+      for (var index = 0; index < source.length; index += 1) { output[index] = clamp(finiteNumber(input[index], 0) * multiplier, -1, 1); }
+    }
+    return target;
+  }
+
+  function createOutputFileName(inputName, startSeconds, endSeconds) {
+    var name = String(inputName || '').replace(/[\x00-\x1f]/g, '').replace(/[\\/:*?"<>|]/g, '_').replace(/\.[^.]+$/, '').trim().slice(0, 96);
+    if (!name) { return 'hemisphere-audio.mp3'; }
+    return name + '_trimmed_' + formatTime(startSeconds).replace(':', '-').replace(':', '-') + '_' + formatTime(endSeconds).replace(':', '-').replace(':', '-') + '.mp3';
+  }
+
+  function isValidMp3Header(bytes) { return Boolean(bytes && (asciiAt(bytes, 0, 'ID3') || (byteAt(bytes, 0) === 0xff && (byteAt(bytes, 1) & 0xe0) === 0xe0))); }
+  function copyResultMetadata(result) { return result ? Object.assign({}, result) : null; }
+
+  function detectAudioFormat(fileName, mimeType, bytes) {
+    var name = String(fileName || '').toLowerCase();
+    var mime = String(mimeType || '').toLowerCase();
+    var extension = /\.m4a$/.test(name) ? 'M4A' : /\.mp3$/.test(name) ? 'MP3' : /\.wav$/.test(name) ? 'WAV' : '';
+    var mimeFormat = /^(audio\/mp4|audio\/x-m4a|video\/mp4)$/.test(mime) ? 'M4A' : /^(audio\/mpeg|audio\/mp3)$/.test(mime) ? 'MP3' : /^(audio\/wav|audio\/x-wav|audio\/wave|audio\/vnd\.wave)$/.test(mime) ? 'WAV' : '';
+    var header = asciiAt(bytes, 0, 'RIFF') && asciiAt(bytes, 8, 'WAVE') ? 'WAV' : asciiAt(bytes, 0, 'ID3') || (byteAt(bytes, 0) === 0xff && (byteAt(bytes, 1) & 0xe0) === 0xe0) ? 'MP3' : asciiAt(bytes, 4, 'ftyp') ? 'M4A' : '';
+    return header || extension || mimeFormat;
+  }
+
+  function createWaveformPeaks(buffer, bucketCount) {
+    var count = Math.max(1, Math.floor(finiteNumber(bucketCount, 300)));
+    var peaks = new Array(count).fill(0);
+    if (!buffer || !buffer.length || !buffer.numberOfChannels) { return peaks; }
+    var channels = [];
+    for (var channel = 0; channel < buffer.numberOfChannels; channel += 1) { channels.push(buffer.getChannelData(channel)); }
+    for (var bucket = 0; bucket < count; bucket += 1) {
+      var start = Math.floor(bucket * buffer.length / count);
+      var end = Math.max(start + 1, Math.floor((bucket + 1) * buffer.length / count));
+      var samples = Math.min(256, Math.max(1, end - start));
+      var step = (end - start) / samples;
+      var peak = 0;
+      for (var sample = 0; sample < samples; sample += 1) {
+        var index = Math.min(buffer.length - 1, Math.floor(start + sample * step));
+        for (var channelIndex = 0; channelIndex < channels.length; channelIndex += 1) { peak = Math.max(peak, Math.abs(channels[channelIndex][index]) || 0); }
+      }
+      peaks[bucket] = Number.isFinite(peak) ? Math.round(peak * 1000000) / 1000000 : 0;
+    }
+    return peaks;
+  }
+
+  function addLoudnessStateFields(target) { target.loudnessEnabled = loudnessEnabled; target.loudnessPreset = loudnessPreset; target.manualGainDb = manualGainDb; return target; }
+  function mockState(mode) { return addLoudnessStateFields({ mode: 'editing', mockMode: true, fileName: 'forest-birds.m4a', fileSizeBytes: 8 * 1024 * 1024, mimeType: 'audio/mp4', detectedFormat: 'M4A', totalDuration: 180, selectionStart: 0, selectionEnd: 30, viewportStart: 0, viewportDuration: 120, playhead: 0, playbackMode: 'stopped', warningMessage: mode === 'warning' ? 'edit.audio.warning' : '', errorMessage: '' }); }
+  function getState() { return Object.assign({}, state, { errorMessage: DtpI18n.t(state.errorMessage), warningMessage: DtpI18n.t(state.warningMessage) }); }
+
+  function getLoudnessSettings() { return { enabled: loudnessEnabled, preset: loudnessPreset, manualGainDb: manualGainDb }; }
+  function syncLoudnessState() { if (state) { addLoudnessStateFields(state); } }
+  function loudnessCacheKey() { return [loadGeneration, state.selectionStart, state.selectionEnd, audioBuffer ? audioBuffer.numberOfChannels : 0, audioBuffer ? audioBuffer.sampleRate : 0].join('|'); }
+  function copyLoudnessAnalysis(analysis) { return analysis ? Object.assign({}, analysis) : null; }
+  function loudnessResultFromAnalysis(analysis) {
+    var gain = calculateLoudnessGain(getLoudnessSettings(), analysis || { measuredLufs: null, samplePeakDb: null });
+    return { loudnessEnabled: loudnessEnabled, loudnessPreset: loudnessPreset, targetLufs: gain.targetLufs, measuredLufs: gain.measuredLufs, autoGainDb: gain.autoGainDb, manualGainDb: gain.manualGainDb, appliedGainDb: gain.appliedGainDb, samplePeakDb: gain.samplePeakDb, peakLimited: gain.peakLimited };
+  }
+  function invalidateLoudnessAnalysis() { loudnessAnalysisGeneration += 1; loudnessAnalysisCache = {}; loudnessAnalysisStatus = 'idle'; activeSelectionAnalysis = null; }
+  function analyzeSelectionLoudness() {
+    if (!audioBuffer || !state.totalDuration || state.mockMode) { return Promise.resolve(loudnessResultFromAnalysis(null)); }
+    var key = loudnessCacheKey();
+    if (loudnessAnalysisCache[key]) { return Promise.resolve(copyLoudnessAnalysis(loudnessResultFromAnalysis(loudnessAnalysisCache[key]))); }
+    var generation = loudnessAnalysisGeneration;
+    var selection = { start: state.selectionStart, end: state.selectionEnd };
+    loudnessAnalysisStatus = 'analyzing'; render();
+    return Promise.resolve().then(function () {
+      var selected = trimAudioBuffer(audioBuffer, selection.start, selection.end, function (channels, length, sampleRate) { return getAudioContext().createBuffer(channels, length, sampleRate); });
+      var analysis = analyzeLoudnessBuffer(selected);
+      if (generation !== loudnessAnalysisGeneration || key !== loudnessCacheKey()) { return loudnessResultFromAnalysis(null); }
+      loudnessAnalysisCache[key] = analysis; loudnessAnalysisStatus = analysis.measuredLufs === null ? 'unavailable' : 'ready';
+      var result = loudnessResultFromAnalysis(analysis); render(); return copyLoudnessAnalysis(result);
+    }).catch(function () {
+      if (generation === loudnessAnalysisGeneration) { loudnessAnalysisStatus = 'unavailable'; render(); }
+      return loudnessResultFromAnalysis(null);
+    });
+  }
+  function setLoudnessSettings(settings) {
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) { throw new TypeError(DtpI18n.t('edit.audio.invalidSettings')); }
+    if (Object.prototype.hasOwnProperty.call(settings, 'enabled') && typeof settings.enabled !== 'boolean') { throw new TypeError(DtpI18n.t('edit.audio.invalidEnabled')); }
+    if (Object.prototype.hasOwnProperty.call(settings, 'preset') && !Object.prototype.hasOwnProperty.call(LOUDNESS_PRESETS, settings.preset)) { throw new TypeError(DtpI18n.t('edit.audio.invalidPreset')); }
+    if (Object.prototype.hasOwnProperty.call(settings, 'manualGainDb') && !Number.isFinite(settings.manualGainDb)) { throw new TypeError(DtpI18n.t('edit.audio.invalidGain')); }
+    var nextEnabled = Object.prototype.hasOwnProperty.call(settings, 'enabled') ? settings.enabled : loudnessEnabled;
+    var nextPreset = Object.prototype.hasOwnProperty.call(settings, 'preset') ? settings.preset : loudnessPreset;
+    var nextManualGainDb = Object.prototype.hasOwnProperty.call(settings, 'manualGainDb') ? normalizeManualGain(settings.manualGainDb) : manualGainDb;
+    if (nextEnabled === loudnessEnabled && nextPreset === loudnessPreset && nextManualGainDb === manualGainDb) { return getLoudnessSettings(); }
+    var previous = selectionSnapshot();
+    loudnessEnabled = nextEnabled; loudnessPreset = nextPreset; manualGainDb = nextManualGainDb;
+    if (!gainStart && state.mode === 'editing') { saveSelection(previous); }
+    syncLoudnessState(); invalidateResult();
+    if (state.mode === 'encoding' || state.mode === 'ready') { state.mode = 'editing'; }
+    state.errorMessage = ''; updateActiveSelectionGain(); render(); return getLoudnessSettings();
+  }
+  function resetManualGain() { return setLoudnessSettings({ manualGainDb: 0 }); }
+
+  function safeStopSource() { if (activeSource) { var source = activeSource; activeSource = null; source.onended = null; try { source.stop(); } catch (error) {} } if (activeGainNode) { try { activeGainNode.disconnect(); } catch (error) {} } activeGainNode = null; activeSelectionAnalysis = null; }
+  function cancelAnimation() { if (animationFrame) { global.cancelAnimationFrame(animationFrame); animationFrame = 0; } }
+  function cancelAutoScroll() { if (drag && drag.autoFrame) { global.cancelAnimationFrame(drag.autoFrame); drag.autoFrame = 0; } }
+
+  function stopPlayback(resetPosition) {
+    var target = playbackTarget || (state.playbackMode === 'selection' ? 'selection' : 'full');
+    playbackGeneration += 1; selectionPlaybackGeneration += 1; selectionPlaybackPending = false; cancelAnimation(); safeStopSource();
+    if (resetPosition) { state.playhead = target === 'selection' ? state.selectionStart : 0; }
+    playbackTarget = ''; state.playbackMode = 'stopped';
+  }
+
+  function clearResultInternal() {
+    if (elements.resultAudio) { try { elements.resultAudio.pause(); elements.resultAudio.removeAttribute('src'); elements.resultAudio.load(); } catch (error) {} }
+    if (resultObjectUrl) { global.URL.revokeObjectURL(resultObjectUrl); }
+    resultBlob = null; resultFileName = ''; resultObjectUrl = ''; resultMetadata = null;
+  }
+
+  function cancelActiveOutput() {
+    var output = activeOutput;
+    activeOutput = null;
+    if (!output || typeof output.cancel !== 'function') { return Promise.resolve(); }
+    try { return Promise.resolve(output.cancel()).catch(function () {}); } catch (error) { return Promise.resolve(); }
+  }
+
+  function invalidateResult() { encodeGeneration += 1; cancelActiveOutput(); clearResultInternal(); }
+  function clearAudio() { stopPlayback(false); audioBuffer = null; waveformPeaks = null; invalidateLoudnessAnalysis(); playbackStartedAt = 0; playbackOffset = 0; playbackEnd = 0; }
+  function resetForLoad(preserveLoudnessSettings) {
+    trimOpen = false;
+    undoStack = []; redoStack = []; gainStart = null;
+    loadGeneration += 1; invalidateResult(); clearAudio(); if (preserveLoudnessSettings) { manualGainDb = 0; } else { loudnessEnabled = true; loudnessPreset = 'medium'; manualGainDb = 0; } cancelAutoScroll(); state = createInitialState(); drag = null; fullPointer = null; detailPointer = null; timePointer = null; timeInputEdit = null; }
+  function setError(message) { clearAudio(); state = createInitialState(); state.mode = 'error'; state.errorMessage = message; render(); }
+
+  function getAudioContext() {
+    if (audioContext) { return audioContext; }
+    var Context = global.AudioContext || global.webkitAudioContext;
+    if (!Context) { throw new Error('Web Audio API unavailable'); }
+    audioContext = new Context(); return audioContext;
+  }
+
+  async function loadFile(file) {
+    if (!file || typeof file.arrayBuffer !== 'function' || !Number.isFinite(file.size)) { return Promise.reject(new TypeError(DtpI18n.t('edit.audio.invalidFile'))); }
+    resetForLoad(true);
+    var generation = loadGeneration;
+    var fileName = typeof file.name === 'string' && file.name ? file.name : 'audio';
+    var mimeType = typeof file.type === 'string' ? file.type : '';
+    var sizeCheck = validateFileSize(file.size);
+    if (sizeCheck.rejected) { setError('edit.audio.tooLarge'); return getState(); }
+    state = addLoudnessStateFields({ mode: 'loading', mockMode: false, fileName: fileName, fileSizeBytes: file.size, mimeType: mimeType, detectedFormat: '', totalDuration: 0, selectionStart: 0, selectionEnd: 0, viewportStart: 0, viewportDuration: 0, playhead: 0, playbackMode: 'stopped', warningMessage: '', errorMessage: '' });
+    render();
+    var bytes;
+    try { bytes = await file.arrayBuffer(); } catch (error) { if (generation === loadGeneration) { setError('edit.audio.readFailed'); } return getState(); }
+    if (generation !== loadGeneration) { return getState(); }
+    var format = detectAudioFormat(fileName, mimeType, new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 32)));
+    if (!format) { setError('edit.audio.unsupported'); return getState(); }
+    var decoded;
+    try { decoded = await getAudioContext().decodeAudioData(bytes); } catch (error) { if (generation === loadGeneration) { setError('edit.audio.decodeFailed'); } return getState(); }
+    if (generation !== loadGeneration) { return getState(); }
+    if (!decoded || !Number.isFinite(decoded.duration) || decoded.duration <= 0 || decoded.numberOfChannels < 1) { setError('edit.audio.invalidAudio'); return getState(); }
+    var durationCheck = validateDuration(decoded.duration);
+    if (durationCheck.rejected) { setError('edit.audio.tooLong'); return getState(); }
+    if (decoded.duration < MIN_SELECTION) { setError('edit.audio.tooShort'); return getState(); }
+    audioBuffer = decoded;
+    waveformPeaks = createWaveformPeaks(decoded, 720);
+    if (generation !== loadGeneration) { return getState(); }
+    trimOpen = decoded.duration > MAX_SELECTION_DURATION;
+    var selection = initialSelection(decoded.duration);
+    var viewport = viewportForSelection(selection.start, selection.end, decoded.duration, { start: 0, duration: 0 });
+    state = addLoudnessStateFields({ mode: 'editing', mockMode: false, fileName: fileName, fileSizeBytes: file.size, mimeType: mimeType || 'audio/' + format.toLowerCase(), detectedFormat: format, totalDuration: decoded.duration, selectionStart: selection.start, selectionEnd: selection.end, viewportStart: viewport.start, viewportDuration: viewport.duration, playhead: selection.start, playbackMode: 'stopped', warningMessage: warningsFor(sizeCheck.warning, durationCheck.warning), errorMessage: '' });
+    render(); return getState();
+  }
+
+  function loadMock(mode) { if (mode !== 'editing' && mode !== 'warning') { return false; } resetForLoad(true); trimOpen = true; state = mockState(mode); render(); return true; }
+  function applySelection(start, end) { var selection = normalizeSelection(start, end, state.totalDuration); state.selectionStart = selection.start; state.selectionEnd = selection.end; }
+  function settleSelectionViewport() {
+    var viewport = viewportForSelection(state.selectionStart, state.selectionEnd, state.totalDuration, { start: state.viewportStart, duration: state.viewportDuration });
+    state.viewportStart = viewport.start; state.viewportDuration = viewport.duration;
+  }
+  function selectionSnapshot() {
+    return { start: state.selectionStart, end: state.selectionEnd, enabled: loudnessEnabled, preset: loudnessPreset, gain: manualGainDb };
+  }
+  function saveSelection(previous) {
+    if (previous.start === state.selectionStart && previous.end === state.selectionEnd
+        && previous.gain === manualGainDb && previous.enabled === loudnessEnabled && previous.preset === loudnessPreset) { return; }
+    undoStack.push(previous);
+    if (undoStack.length > 100) { undoStack.shift(); }
+    redoStack = [];
+  }
+  function applySnapshot(snapshot) {
+    loudnessEnabled = snapshot.enabled;
+    loudnessPreset = snapshot.preset;
+    manualGainDb = snapshot.gain;
+    syncLoudnessState();
+    selectedChanged(snapshot.start, snapshot.end, { history: true });
+  }
+  function restoreSelection(from, to) {
+    if (!from.length || state.mode !== 'editing') { return; }
+    to.push(selectionSnapshot());
+    applySnapshot(from.pop());
+  }
+  function selectedChanged(start, end, options) {
+    var previous = selectionSnapshot();
+    if (!options || !options.resultInvalidated) { invalidateResult(); }
+    invalidateLoudnessAnalysis(); stopPlayback(false); applySelection(start, end);
+    // Pointer drags commit one history entry on release, not one per frame.
+    if (!options || (!options.keepViewport && !options.history)) { saveSelection(previous); }
+    timeInputEdit = null;
+    if (!options || !options.keepViewport) { settleSelectionViewport(); }
+    if (state.mode === 'editing' || state.mode === 'encoding' || state.mode === 'ready') { state.mode = 'editing'; state.errorMessage = ''; }
+    state.playbackMode = 'stopped'; state.playhead = state.selectionStart; render(); return getState();
+  }
+  function setSelection(start, end) { invalidateResult(); return selectedChanged(start, end, { resultInvalidated: true }); }
+
+  function updatePlayhead() {
+    if (!audioContext || (state.playbackMode !== 'full' && state.playbackMode !== 'selection')) { return; }
+    state.playhead = Math.min(playbackEnd, playbackOffset + (audioContext.currentTime - playbackStartedAt));
+    if (state.playhead >= playbackEnd) { state.playhead = playbackEnd; }
+    renderPlayback(); animationFrame = global.requestAnimationFrame(updatePlayhead);
+  }
+
+  function updatePlayheadFromClock() {
+    if (audioContext && (state.playbackMode === 'full' || state.playbackMode === 'selection')) { state.playhead = Math.min(playbackEnd, playbackOffset + (audioContext.currentTime - playbackStartedAt)); }
+  }
+  function setPlayheadPosition(seconds) {
+    if (!state.totalDuration) { return state.playhead; }
+    state.playhead = clamp(finiteNumber(seconds, state.playhead), 0, state.totalDuration);
+    renderPlayback(); return state.playhead;
+  }
+
+  function updateActiveSelectionGain() {
+    if (!activeGainNode || playbackTarget !== 'selection' || !audioContext) { return; }
+    analyzeSelectionLoudness().then(function (analysis) {
+      if (!activeGainNode || playbackTarget !== 'selection' || !audioContext) { return; }
+      activeSelectionAnalysis = analysis;
+      var target = Math.pow(10, finiteNumber(analysis.appliedGainDb, 0) / 20);
+      try { activeGainNode.gain.setTargetAtTime(target, audioContext.currentTime, 0.015); } catch (error) { activeGainNode.gain.value = target; }
+    });
+  }
+
+  async function beginPlayback(target) {
+    if (state.mockMode) { playbackTarget = target; state.playhead = target === 'selection' ? state.selectionStart : state.playhead; state.playbackMode = target; render(); return getState(); }
+    if (!audioBuffer || state.mode !== 'editing') { return getState(); }
+    var context;
+    try { context = getAudioContext(); await context.resume(); } catch (error) { setError('edit.audio.playFailed'); return getState(); }
+    var selectionAnalysis = null;
+    if (target === 'selection') {
+      if (selectionPlaybackPending) { return getState(); }
+      var requestedSelection = { start: state.selectionStart, end: state.selectionEnd, load: loadGeneration, request: ++selectionPlaybackGeneration };
+      selectionPlaybackPending = true;
+      try { selectionAnalysis = await analyzeSelectionLoudness(); } finally { selectionPlaybackPending = false; }
+      if (requestedSelection.request !== selectionPlaybackGeneration || requestedSelection.load !== loadGeneration || requestedSelection.start !== state.selectionStart || requestedSelection.end !== state.selectionEnd || state.mode !== 'editing') { return getState(); }
+    }
+    var resumeFull = target === 'full' && state.playbackMode === 'paused' && playbackTarget === 'full';
+    stopPlayback(false);
+    var start = target === 'selection' ? state.selectionStart : state.playhead;
+    var end = target === 'selection' ? state.selectionEnd : state.totalDuration;
+    if (resumeFull) { start = state.playhead; }
+    if (target === 'full' && start >= state.totalDuration - 0.001) { start = 0; }
+    playbackTarget = target; playbackOffset = start; playbackEnd = end; playbackStartedAt = context.currentTime;
+    var generation = ++playbackGeneration;
+    var source = context.createBufferSource(); source.buffer = audioBuffer; activeSource = source;
+    source.onended = function () {
+      if (generation !== playbackGeneration || activeSource !== source) { return; }
+      activeSource = null; activeGainNode = null; activeSelectionAnalysis = null; cancelAnimation(); state.playbackMode = 'stopped'; state.playhead = target === 'selection' ? state.selectionStart : 0; playbackTarget = ''; render();
+    };
+    state.playhead = start; state.playbackMode = target;
+    if (target === 'selection') {
+      activeSelectionAnalysis = selectionAnalysis || loudnessResultFromAnalysis(null);
+      activeGainNode = context.createGain(); activeGainNode.gain.value = Math.pow(10, finiteNumber(activeSelectionAnalysis.appliedGainDb, 0) / 20);
+      source.connect(activeGainNode); activeGainNode.connect(context.destination);
+    } else { source.connect(context.destination); }
+    source.start(0, start, Math.max(0.001, end - start)); renderPlayback(); cancelAnimation(); animationFrame = global.requestAnimationFrame(updatePlayhead); return getState();
+  }
+
+  function restartFullPlaybackFrom(seconds) {
+    setPlayheadPosition(seconds);
+    if (!state.mockMode && audioBuffer && state.mode === 'editing') { playbackTarget = 'full'; state.playbackMode = 'full'; renderPlayback(); }
+    return beginPlayback('full');
+  }
+  function playFull() { return beginPlayback('full'); }
+  function playFullFromStart() { return restartFullPlaybackFrom(0); }
+  function playSelection() { return beginPlayback('selection'); }
+  function toggleFullPlayback() { if (state.playbackMode === 'full') { stopPlayback(false); renderPlayback(); return getState(); } return playFull(); }
+  function toggleSelectionPlayback() { if (state.playbackMode === 'selection') { stopPlayback(true); render(); return getState(); } return playSelection(); }
+  function pause() {
+    if (state.mockMode) { playbackTarget = state.playbackMode; state.playbackMode = 'paused'; render(); return getState(); }
+    if (state.playbackMode !== 'full' && state.playbackMode !== 'selection') { return getState(); }
+    updatePlayheadFromClock();
+    cancelAnimation(); playbackGeneration += 1; safeStopSource(); state.playbackMode = 'paused'; render(); return getState();
+  }
+  function stop() { if (state.mockMode) { stopPlayback(true); render(); return getState(); } stopPlayback(true); render(); return getState(); }
+  function seek(seconds) {
+    if (!state.totalDuration) { return getState(); }
+    var position = clamp(finiteNumber(seconds, state.playhead), 0, state.totalDuration);
+    if (state.playbackMode === 'full') { restartFullPlaybackFrom(position); return getState(); }
+    if (state.playbackMode === 'selection') { stopPlayback(false); }
+    setPlayheadPosition(position); return getState();
+  }
+
+  async function encodeSelection() {
+    if (state.mode !== 'editing' || state.mockMode || !audioBuffer) { return null; }
+    if (audioBuffer.numberOfChannels > 2) { state.errorMessage = 'edit.audio.convertChannels'; render(); return null; }
+    invalidateResult();
+    var generation = ++encodeGeneration;
+    var selection = { start: state.selectionStart, end: state.selectionEnd };
+    var inputGeneration = loadGeneration;
+    stopPlayback(false); state.mode = 'encoding'; state.errorMessage = ''; render();
+    var source;
+    var trimmed;
+    var processed;
+    var loudness;
+    try {
+      if (typeof global.loadAudioVendorBundle === 'function') { await global.loadAudioVendorBundle(); }
+      var media = global.Mediabunny;
+      var extension = global.MediabunnyMp3Encoder;
+      if (!media || !extension) { throw new Error('MP3 encoder unavailable'); }
+      if (!(await media.canEncodeAudio('mp3', { numberOfChannels: audioBuffer.numberOfChannels, sampleRate: 48000, bitrate: 192000, bitrateMode: 'constant' }))) { extension.registerMp3Encoder(); }
+      if (generation !== encodeGeneration || inputGeneration !== loadGeneration) { return null; }
+      loudness = await analyzeSelectionLoudness();
+      if (generation !== encodeGeneration || inputGeneration !== loadGeneration) { return null; }
+      trimmed = trimAudioBuffer(audioBuffer, selection.start, selection.end, function (channels, length, sampleRate) { return getAudioContext().createBuffer(channels, length, sampleRate); });
+      processed = applyGainToAudioBuffer(trimmed, loudness.appliedGainDb, function (channels, length, sampleRate) { return getAudioContext().createBuffer(channels, length, sampleRate); });
+      var target = new media.BufferTarget();
+      var output = new media.Output({ format: new media.Mp3OutputFormat(), target: target });
+      activeOutput = output;
+      source = new media.AudioBufferSource({ codec: 'mp3', bitrate: 192000, bitrateMode: 'constant', transform: { sampleRate: 48000, numberOfChannels: processed.numberOfChannels } });
+      output.addAudioTrack(source); await output.start(); await source.add(processed); if (typeof source.close === 'function') { source.close(); } await output.finalize();
+      if (generation !== encodeGeneration || inputGeneration !== loadGeneration) { return null; }
+      var bytes = target.buffer;
+      if (!bytes || !bytes.byteLength || !isValidMp3Header(new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 4)))) { throw new Error('Invalid MP3 output'); }
+      var blob = new Blob([bytes], { type: 'audio/mpeg' });
+      if (blob.size > MAX_OUTPUT_SIZE) { throw new Error('MP3 output exceeds the allowed size'); }
+      var verification = await getAudioContext().decodeAudioData(await blob.arrayBuffer());
+      if (generation !== encodeGeneration || inputGeneration !== loadGeneration) { return null; }
+      var duration = verification.duration;
+      if (!Number.isFinite(duration) || Math.abs(duration - (selection.end - selection.start)) > 0.25) { throw new Error('MP3 duration verification failed'); }
+      resultBlob = blob; resultFileName = createOutputFileName(state.fileName, selection.start, selection.end); resultObjectUrl = global.URL.createObjectURL(blob);
+      resultMetadata = { blob: resultBlob, fileName: resultFileName, mimeType: 'audio/mpeg', sizeBytes: blob.size, durationSeconds: duration, selectionStart: selection.start, selectionEnd: selection.end, sampleRate: 48000, bitrate: 192000, numberOfChannels: processed.numberOfChannels, loudnessEnabled: loudness.loudnessEnabled, loudnessPreset: loudness.loudnessPreset, targetLufs: loudness.targetLufs, measuredLufs: loudness.measuredLufs, autoGainDb: loudness.autoGainDb, manualGainDb: loudness.manualGainDb, appliedGainDb: loudness.appliedGainDb, samplePeakDb: loudness.samplePeakDb, peakLimited: loudness.peakLimited };
+      state.mode = 'ready'; activeOutput = null; render();
+      return copyResultMetadata(resultMetadata);
+    } catch (error) {
+      if (generation === encodeGeneration && inputGeneration === loadGeneration) { state.mode = 'editing'; state.errorMessage = 'edit.audio.encodeFailed'; render(); }
+      return null;
+    } finally {
+      if (source && typeof source.close === 'function') { try { source.close(); } catch (error) {} }
+      trimmed = null; processed = null; if (generation === encodeGeneration) { activeOutput = null; }
+    }
+  }
+
+  function getResult() { return copyResultMetadata(resultMetadata); }
+  function clearResult() { invalidateResult(); if (state.mode === 'ready' || state.mode === 'encoding') { state.mode = 'editing'; } render(); }
+  function useResult() {
+    if (!(resultBlob instanceof Blob) || resultBlob.type !== 'audio/mpeg' || !resultMetadata) {
+      state.errorMessage = 'edit.audio.resultInvalid'; render(); return false;
+    }
+    if (typeof resultHandler !== 'function') { return false; }
+    try { resultHandler(copyResultMetadata(resultMetadata)); return true; }
+    catch (error) { state.errorMessage = 'edit.audio.useFailed'; render(); return false; }
+  }
+  function setResultHandler(handler) { if (handler !== null && typeof handler !== 'function') { throw new TypeError('Result handler must be a function or null.'); } resultHandler = handler; }
+  function setDestroyHandler(handler) { if (handler !== null && typeof handler !== 'function') { throw new TypeError('Destroy handler must be a function or null.'); } destroyHandler = handler; }
+  function syncImportModeControls() {
+    [elements.chooseAnother, elements.errorChoose].forEach(function (button) {
+      if (!button) { return; }
+      button.hidden = importMode;
+      button.disabled = importMode;
+    });
+  }
+  function renderTarget() {
+    if (!elements.target) { return; }
+    elements.target.hidden = !importTarget;
+    if (!importTarget) { elements.target.textContent = ''; return; }
+    elements.target.textContent = importTarget.targetPinId
+      ? DtpI18n.t(importTarget.operationMode === 'replace-existing-audio' ? 'edit.replaceAudio' : 'edit.addAudio')
+        + ' · ' + DtpI18n.t('edit.targetPin', { title: importTarget.targetTitle })
+      : DtpI18n.t('edit.editAudioAndCreateAPin');
+  }
+  function setImportMode(value, target) {
+    importMode = !!value;
+    importTarget = importMode && target ? { targetPinId: target.targetPinId, targetTitle: target.targetTitle, operationMode: target.operationMode } : null;
+    syncImportModeControls(); renderTarget(); return importMode;
+  }
+
+  function fallbackPeaks() { return [0.28,0.44,0.56,0.38,0.7,0.82,0.55,0.34,0.49,0.64,0.76,0.46,0.31,0.58,0.68,0.51,0.4,0.72,0.84,0.6,0.36,0.47,0.66,0.78,0.53,0.32,0.43,0.62,0.73,0.5,0.38,0.56,0.69,0.82,0.61,0.42,0.52,0.75,0.64,0.45]; }
+  function peakAt(time, peaks) { return peaks[clamp(Math.floor(time / state.totalDuration * peaks.length), 0, peaks.length - 1)] || 0; }
+  function prepareCanvas(canvas) {
+    var bounds = canvas.getBoundingClientRect();
+    var ratio = global.devicePixelRatio || 1;
+    var width = Math.max(1, bounds.width);
+    var height = Math.max(1, bounds.height);
+    canvas.width = Math.max(1, Math.round(width * ratio)); canvas.height = Math.max(1, Math.round(height * ratio));
+    var context = canvas.getContext('2d'); context.setTransform(ratio, 0, 0, ratio, 0, 0); context.clearRect(0, 0, width, height);
+    return { context: context, width: width, height: height };
+  }
+  function drawBars(context, width, height, start, duration, selectedStart, selectedEnd) {
+    var peaks = waveformPeaks || fallbackPeaks();
+    var accent = global.getComputedStyle ? global.getComputedStyle(root).getPropertyValue('--hae-accent') : '#406989';
+    var bars = clamp(Math.floor(width / 3), 48, 240);
+    var barWidth = Math.max(1, width / bars * 0.68);
+    for (var index = 0; index < bars; index += 1) {
+      var time = start + (index + 0.5) / bars * duration;
+      var x = (index + 0.5) / bars * width;
+      var barHeight = Math.max(1, height * clamp(peakAt(time, peaks), 0, 1));
+      context.fillStyle = time >= selectedStart && time <= selectedEnd ? accent : '#91a8b5';
+      context.fillRect(x - barWidth / 2, (height - barHeight) / 2, barWidth, barHeight);
+    }
+  }
+  function drawWaveform(canvas, start, duration, showViewport) {
+    if (!canvas || !state.totalDuration || !duration) { return; }
+    var prepared = prepareCanvas(canvas);
+    var context = prepared.context, width = prepared.width, height = prepared.height;
+    context.fillStyle = '#799ab429'; context.fillRect(0, 0, width, height);
+    var selectionLeft = clamp((state.selectionStart - start) / duration * width, 0, width);
+    var selectionRight = clamp((state.selectionEnd - start) / duration * width, 0, width);
+    context.clearRect(selectionLeft, 0, Math.max(0, selectionRight - selectionLeft), height);
+    if (showViewport) {
+      var viewportLeft = clamp(state.viewportStart / state.totalDuration * width, 0, width);
+      var viewportWidth = clamp(state.viewportDuration / state.totalDuration * width, 0, width - viewportLeft);
+      context.fillStyle = '#176a8d12'; context.fillRect(viewportLeft, 0, viewportWidth, height);
+      context.strokeStyle = '#176a8d'; context.lineWidth = 1.5; context.setLineDash([5, 3]); context.strokeRect(viewportLeft + .75, .75, Math.max(0, viewportWidth - 1.5), Math.max(0, height - 1.5)); context.setLineDash([]);
+    }
+    drawBars(context, width, height, start, duration, state.selectionStart, state.selectionEnd);
+  }
+  function renderWaveformLayout() {
+    var hasOverview = state.totalDuration > OVERVIEW_THRESHOLD_DURATION;
+    root.classList.toggle('hae-has-overview', hasOverview); root.classList.toggle('hae-single-waveform', Boolean(state.totalDuration) && !hasOverview);
+    elements.fullPanel.hidden = !hasOverview;
+    elements.trim.hidden = hasOverview;
+    elements.trim.querySelector('span').textContent = DtpI18n.t(trimOpen ? 'edit.audio.closeTrim' : 'edit.audio.range');
+    elements.trim.setAttribute('aria-expanded', String(trimOpen));
+    elements.clip.hidden = !trimOpen;
+    elements.undo.disabled = !undoStack.length;
+    elements.redo.disabled = !redoStack.length;
+    elements.summary.textContent = formatTime(state.selectionStart) + ' – ' + formatTime(state.selectionEnd)
+      + ' · ' + formatTime(state.selectionEnd - state.selectionStart);
+  }
+  function drawWaveforms() { if (state.totalDuration > OVERVIEW_THRESHOLD_DURATION) { drawWaveform(elements.fullWaveform, 0, state.totalDuration, true); } drawWaveform(elements.detailWaveform, state.viewportStart, state.viewportDuration, false); }
+
+  function buildRuler() {
+    if (!elements.ruler || !state.viewportDuration) { return; }
+    var start = state.viewportStart, end = state.viewportStart + state.viewportDuration;
+    var minorStep = state.viewportDuration <= 40 ? 5 : 10;
+    var first = Math.ceil(start / minorStep) * minorStep;
+    var ticks = [start];
+    for (var second = first; second < end - 0.001; second += minorStep) { if (second > start + 0.001) { ticks.push(second); } }
+    if (end > start + 0.001) { ticks.push(end); }
+    var rulerWidth = elements.ruler.getBoundingClientRect().width;
+    var maxLabels = Math.max(2, Math.floor(rulerWidth / 72));
+    var majorIndexes = ticks.map(function (second, index) { return (Math.abs(second % 30) < 0.01 || index === 0 || index === ticks.length - 1) ? index : -1; }).filter(function (index) { return index >= 0; });
+    var majorStride = Math.max(1, Math.ceil(majorIndexes.length / maxLabels));
+    elements.ruler.innerHTML = ticks.map(function (second, index) {
+      var majorPosition = majorIndexes.indexOf(index);
+      var isMajor = majorPosition >= 0;
+      var competesWithEndLabel = index !== ticks.length - 1 && (end - second) / state.viewportDuration * rulerWidth < 56;
+      var showLabel = isMajor && !competesWithEndLabel && (majorPosition % majorStride === 0 || index === ticks.length - 1);
+      var classes = 'hae-ruler-tick' + (isMajor ? ' hae-ruler-major' : '') + (index === ticks.length - 1 ? ' hae-ruler-edge' : '');
+      return '<span class="' + classes + '" style="left:' + ((second - start) / state.viewportDuration * 100) + '%">' + (showLabel ? formatTime(second) : '') + '</span>';
+    }).join('');
+  }
+
+  function setDisabled(disabled) { Array.prototype.forEach.call(elements.actionButtons || [], function (button) { button.disabled = disabled; }); }
+  function updateToggleButton(button, active, playLabel, stopLabel) {
+    if (!button) { return; }
+    var caption = button.querySelector('span');
+    if (caption) { caption.textContent = active ? stopLabel : playLabel; }
+    var use = button.querySelector('use');
+    if (use) { use.setAttribute('href', active ? '#hae-icon-stop' : '#hae-icon-play'); }
+    button.setAttribute('aria-label', active ? stopLabel : playLabel); button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  function renderPlayheads() {
+    if (!state.totalDuration || !elements.fullPlayhead) { return; }
+    var fullPercent = clamp(state.playhead / state.totalDuration * 100, 0, 100);
+    elements.fullPlayhead.style.left = fullPercent + '%';
+    updateSliderAria(elements.fullPlayhead, state.playhead, 0, state.totalDuration, formatTime(state.playhead));
+    if (!elements.detailPlayhead) { return; }
+    var viewportEnd = state.viewportStart + state.viewportDuration;
+    var detailVisible = state.playhead >= state.viewportStart && state.playhead <= viewportEnd && state.viewportDuration > 0;
+    elements.detailPlayhead.hidden = !detailVisible;
+    if (detailVisible) { elements.detailPlayhead.style.left = clamp((state.playhead - state.viewportStart) / state.viewportDuration * 100, 0, 100) + '%'; }
+  }
+  function renderPlayback() {
+    if (!root || !elements.playhead) { return; }
+    elements.playhead.textContent = formatTime(state.playhead);
+    elements.totalTime.textContent = formatTime(state.totalDuration);
+    const status = DtpI18n.t({
+      stopped: 'edit.audio.stopped', full: 'edit.audio.playingFull',
+      selection: 'edit.audio.playingSelection', paused: 'edit.audio.paused'
+    }[state.playbackMode]);
+    elements.playbackStatus.textContent = state.mockMode ? DtpI18n.t('edit.audio.mock', { status }) : status;
+    updateToggleButton(elements.playFull, state.playbackMode === 'full', DtpI18n.t('edit.audio.playFull'), DtpI18n.t('edit.audio.stopFull'));
+    updateToggleButton(elements.playSelection, state.playbackMode === 'selection', DtpI18n.t('edit.audio.playSelection'), DtpI18n.t('edit.audio.stopSelection'));
+    renderPlayheads();
+  }
+  function renderSelectionValues() {
+    var fields = [[elements.startTime, state.selectionStart, 0, Math.max(0, state.selectionEnd - MIN_SELECTION)], [elements.endTime, state.selectionEnd, Math.min(state.totalDuration, state.selectionStart + MIN_SELECTION), Math.min(state.totalDuration, state.selectionStart + MAX_SELECTION_DURATION)], [elements.duration, state.selectionEnd - state.selectionStart, MIN_SELECTION, Math.min(MAX_SELECTION_DURATION, state.totalDuration - state.selectionStart)]];
+    fields.forEach(function (field) {
+      var input = field[0]; if (!input) { return; }
+      input.setAttribute('aria-valuemin', String(roundTenth(field[2]))); input.setAttribute('aria-valuemax', String(roundTenth(field[3])));
+      if (document.activeElement !== input || !timeInputEdit || timeInputEdit.input !== input) { input.value = formatTime(field[1]); }
+    });
+  }
+
+  function renderLoudnessControls() {
+    if (!elements.loudnessEnabled) { return; }
+    elements.loudnessEnabled.checked = loudnessEnabled;
+    Array.prototype.forEach.call(elements.loudnessPresets || [], function (input) { input.checked = input.value === loudnessPreset; input.disabled = !loudnessEnabled || state.mode === 'encoding'; });
+    elements.manualGain.value = String(manualGainDb);
+    elements.manualGainValue.textContent = manualGainDb.toFixed(1) + ' dB';
+    var disabled = state.mode === 'encoding';
+    elements.loudnessEnabled.disabled = disabled; elements.manualGain.disabled = disabled; elements.manualReset.disabled = disabled || manualGainDb === 0;
+    if (loudnessAnalysisStatus === 'analyzing') { elements.loudnessStatus.textContent = DtpI18n.t('edit.audio.analyzing'); }
+    else if (loudnessAnalysisStatus === 'unavailable') { elements.loudnessStatus.textContent = DtpI18n.t('edit.audio.unavailable'); }
+    else { elements.loudnessStatus.textContent = ''; }
+  }
+
+  function render() {
+    if (!root) { return; }
+    renderTarget();
+    var editing = state.mode === 'editing' || state.mode === 'encoding' || state.mode === 'ready';
+    root.setAttribute('aria-busy', state.mode === 'loading' || state.mode === 'encoding' ? 'true' : 'false');
+    elements.empty.hidden = state.mode !== 'empty'; elements.loading.hidden = state.mode !== 'loading'; elements.error.hidden = state.mode !== 'error'; elements.editor.hidden = !editing;
+    if (state.mode === 'loading') { elements.loadingFile.textContent = state.fileName; return; }
+    if (state.mode === 'error') { elements.errorMessage.textContent = DtpI18n.t(state.errorMessage); return; }
+    if (!editing) { return; }
+    elements.fileName.textContent = state.fileName; elements.fileName.title = state.fileName;
+    elements.fileMeta.textContent = (state.detectedFormat || state.mimeType) + ' · ' + (state.fileSizeBytes / 1024 / 1024).toFixed(1) + 'MB · ' + formatTime(state.totalDuration);
+    elements.warning.hidden = !state.warningMessage; elements.warning.textContent = DtpI18n.t(state.warningMessage);
+    elements.layout.hidden = state.mode === 'ready';
+    elements.footer.hidden = state.mode === 'ready';
+    elements.layout.inert = state.mode === 'encoding';
+    renderWaveformLayout(); renderSelectionValues(); renderLoudnessControls();
+    renderPlayback();
+    elements.encodeMessage.hidden = !state.errorMessage && state.mode !== 'encoding'; elements.encodeMessage.textContent = state.mode === 'encoding' ? DtpI18n.t('edit.audio.encoding') : DtpI18n.t(state.errorMessage);
+    var resultReady = state.mode === 'ready' && resultMetadata && resultBlob && resultObjectUrl;
+    if (state.mode === 'ready' && !resultReady) { state.mode = 'editing'; }
+    elements.result.hidden = !resultReady;
+    if (resultReady) {
+      elements.resultName.textContent = resultMetadata.fileName + ' · ' + (resultMetadata.sizeBytes / 1024).toFixed(1) + 'KB'; elements.resultName.title = resultMetadata.fileName;
+      elements.resultRange.textContent = 'MP3 · 48kHz · 192kbps · ' + DtpI18n.t(resultMetadata.numberOfChannels === 1 ? 'edit.audio.mono' : 'edit.audio.stereo');
+      if (elements.resultAudio.src !== resultObjectUrl) elements.resultAudio.src = resultObjectUrl;
+    } else { elements.resultName.textContent = ''; elements.resultName.removeAttribute('title'); elements.resultRange.textContent = ''; elements.resultAudio.removeAttribute('src'); }
+    var viewportEnd = state.viewportStart + state.viewportDuration;
+    var visibleStart = Math.max(state.selectionStart, state.viewportStart), visibleEnd = Math.min(state.selectionEnd, viewportEnd);
+    var selectionVisible = visibleEnd > visibleStart && state.viewportDuration > 0;
+    elements.selection.hidden = !selectionVisible || !trimOpen;
+    if (selectionVisible) {
+      var left = (visibleStart - state.viewportStart) / state.viewportDuration * 100;
+      var width = (visibleEnd - visibleStart) / state.viewportDuration * 100;
+      elements.selection.style.left = left + '%'; elements.selection.style.width = width + '%';
+    }
+    elements.selection.setAttribute('aria-valuetext', DtpI18n.t('edit.audio.rangeValue', { start: formatTime(state.selectionStart), end: formatTime(state.selectionEnd) }));
+    updateSliderAria(elements.startHandle, state.selectionStart, 0, state.selectionEnd - MIN_SELECTION, DtpI18n.t('edit.audio.startValue', { start: formatTime(state.selectionStart) }));
+    updateSliderAria(elements.endHandle, state.selectionEnd, state.selectionStart + MIN_SELECTION, state.totalDuration, DtpI18n.t('edit.audio.endValue', { end: formatTime(state.selectionEnd) }));
+    setDisabled(state.mode !== 'editing'); elements.adjust.disabled = !resultReady; elements.useResult.disabled = !resultReady;
+    buildRuler(); drawWaveforms();
+  }
+
+  function updateSliderAria(element, value, minimum, maximum, text) { element.setAttribute('aria-valuemin', String(Math.max(0, minimum))); element.setAttribute('aria-valuemax', String(Math.max(0, maximum))); element.setAttribute('aria-valuenow', String(value)); element.setAttribute('aria-valuetext', text); }
+  function addListener(element, eventName, handler, options) { if (!element) { return; } element.addEventListener(eventName, handler, options); listeners.push([element, eventName, handler, options]); }
+  function detailSecondsAt(clientX) { var bounds = elements.rangeTrack.getBoundingClientRect(); return clamp((clientX - bounds.left) / bounds.width * state.viewportDuration + state.viewportStart, state.viewportStart, state.viewportStart + state.viewportDuration); }
+  function adjustSelection(kind, value, options) {
+    if (kind === 'start') { return selectedChanged(Math.max(value, state.selectionEnd - MAX_SELECTION_DURATION), state.selectionEnd, options); }
+    if (kind === 'end') { return selectedChanged(state.selectionStart, Math.min(value, state.selectionStart + MAX_SELECTION_DURATION), options); }
+    var moved = moveSelection(drag.start, drag.end, value - drag.seconds, state.totalDuration);
+    return selectedChanged(moved.start, moved.end, options);
+  }
+  function clearDrag(event) {
+    if (!drag || (event && event.pointerId !== drag.pointerId)) { return; }
+    saveSelection(drag.initial);
+    var pointerId = drag.pointerId;
+    cancelAutoScroll();
+    drag = null;
+    if (elements.rangeTrack.hasPointerCapture && elements.rangeTrack.hasPointerCapture(pointerId)) { try { elements.rangeTrack.releasePointerCapture(pointerId); } catch (error) {} }
+    settleSelectionViewport(); render();
+  }
+  function updateAutoScroll(event) {
+    if (!drag || drag.kind !== 'move' || state.viewportDuration >= state.totalDuration) { return; }
+    var bounds = elements.rangeTrack.getBoundingClientRect();
+    var edge = 28;
+    drag.clientX = event.clientX;
+    drag.autoDirection = event.clientX - bounds.left < edge ? -1 : bounds.right - event.clientX < edge ? 1 : 0;
+    if (!drag.autoDirection) { cancelAutoScroll(); return; }
+    if (!drag.autoFrame) { drag.autoTimestamp = 0; drag.autoFrame = global.requestAnimationFrame(autoScrollStep); }
+  }
+  function autoScrollStep(timestamp) {
+    if (!drag || !drag.autoDirection) { return; }
+    var elapsed = drag.autoTimestamp ? Math.min(50, Math.max(8, timestamp - drag.autoTimestamp)) : 16;
+    var requested = drag.autoDirection * elapsed / 1000 * 18;
+    var maxViewportStart = Math.max(0, state.totalDuration - state.viewportDuration);
+    var viewportLimit = requested < 0 ? -state.viewportStart : maxViewportStart - state.viewportStart;
+    var selectionLimit = requested < 0 ? -state.selectionStart : state.totalDuration - state.selectionEnd;
+    var actual = requested < 0 ? Math.max(requested, viewportLimit, selectionLimit) : Math.min(requested, viewportLimit, selectionLimit);
+    if (!actual) { drag.autoDirection = 0; drag.autoFrame = 0; return; }
+    var moved = moveSelection(state.selectionStart, state.selectionEnd, actual, state.totalDuration);
+    state.viewportStart = createViewport(state.totalDuration, state.viewportStart + actual, state.viewportDuration).start;
+    selectedChanged(moved.start, moved.end, { keepViewport: true });
+    drag.start = state.selectionStart; drag.end = state.selectionEnd; drag.seconds = detailSecondsAt(drag.clientX); drag.autoTimestamp = timestamp; drag.autoFrame = global.requestAnimationFrame(autoScrollStep);
+  }
+
+  function openHelp(event) {
+    if (!elements.helpDialog || elements.helpDialog.open) { return; }
+    helpLastFocus = event && event.currentTarget ? event.currentTarget : document.activeElement;
+    elements.helpDialog.showModal();
+    var close = elements.helpClose;
+    if (close) { close.focus(); }
+  }
+  function closeHelp() { if (elements.helpDialog && elements.helpDialog.open) { elements.helpDialog.close(); } }
+  function restoreHelpFocus() { if (helpLastFocus && typeof helpLastFocus.focus === 'function') { helpLastFocus.focus(); } helpLastFocus = null; }
+  function fullSecondsAt(clientX) {
+    var bounds = elements.fullPanel.getBoundingClientRect();
+    return clamp((clientX - bounds.left) / bounds.width * state.totalDuration, 0, state.totalDuration);
+  }
+  function startSeekPointer(pointerName, surface, event, seconds) {
+    var interaction = { pointerId: event.pointerId, wasFull: state.playbackMode === 'full' };
+    if (interaction.wasFull) { updatePlayheadFromClock(); stopPlayback(false); }
+    else if (state.playbackMode === 'selection') { stopPlayback(false); }
+    setPlayheadPosition(seconds); surface.setPointerCapture(event.pointerId); if (pointerName === 'full') { fullPointer = interaction; } else { detailPointer = interaction; }
+  }
+  function finishSeekPointer(pointerName, surface, event, resume) {
+    var interaction = pointerName === 'full' ? fullPointer : detailPointer;
+    if (!interaction || (event && event.pointerId !== interaction.pointerId)) { return; }
+    if (surface.hasPointerCapture && surface.hasPointerCapture(interaction.pointerId)) { try { surface.releasePointerCapture(interaction.pointerId); } catch (error) {} }
+    if (pointerName === 'full') { fullPointer = null; } else { detailPointer = null; }
+    if (resume && interaction.wasFull) { restartFullPlaybackFrom(state.playhead >= state.totalDuration - 0.001 ? 0 : state.playhead); }
+  }
+  function selectionForTime(kind, value, basis) {
+    var total = state.totalDuration, start = basis ? basis.start : state.selectionStart, end = basis ? basis.end : state.selectionEnd;
+    if (kind === 'start') { return normalizeSelection(clamp(value, Math.max(0, end - MAX_SELECTION_DURATION), Math.max(0, end - MIN_SELECTION)), end, total); }
+    if (kind === 'end') { return normalizeSelection(start, clamp(value, Math.min(total, start + MIN_SELECTION), Math.min(total, start + MAX_SELECTION_DURATION)), total); }
+    return normalizeSelection(start, start + clamp(value, MIN_SELECTION, Math.min(MAX_SELECTION_DURATION, total - start)), total);
+  }
+  function applyTimeValue(kind, value, basis, options) { var selection = selectionForTime(kind, value, basis); return selectedChanged(selection.start, selection.end, options); }
+  function timeKindForInput(input) { return input === elements.startTime ? 'start' : input === elements.endTime ? 'end' : 'duration'; }
+  function restoreTimeInput(input, value) { input.value = value; }
+  function commitTimeInput(input) {
+    if (!timeInputEdit || timeInputEdit.input !== input || timeInputEdit.committed) { return; }
+    timeInputEdit.committed = true;
+    var value = parseTimeInput(input.value);
+    if (value === null) { restoreTimeInput(input, timeInputEdit.initialValue); timeInputEdit = null; return; }
+    timeInputEdit = null; applyTimeValue(timeKindForInput(input), value);
+  }
+  function clearTimePointer(event, cancelled) {
+    if (!timePointer || (event && event.pointerId !== timePointer.pointerId)) { return; }
+    var pointer = timePointer;
+    if (pointer.input.hasPointerCapture && pointer.input.hasPointerCapture(pointer.pointerId)) { try { pointer.input.releasePointerCapture(pointer.pointerId); } catch (error) {} }
+    timePointer = null;
+    if (cancelled && pointer.scrubbing) { applyTimeValue(pointer.kind, pointer.initialValue, pointer.basis, { history: true }); }
+    else if (pointer.scrubbing) { saveSelection(pointer.basis); settleSelectionViewport(); render(); }
+    if (!pointer.scrubbing) { pointer.input.focus(); }
+  }
+
+  function bindInteractions() {
+    addListener(document, 'dtp:languagechange', render);
+    if (global.MutationObserver) {
+      themeObserver = new global.MutationObserver(drawWaveforms);
+      themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    }
+    addListener(elements.trim, 'click', function () {
+      trimOpen = !trimOpen;
+      render();
+    });
+    addListener(elements.undo, 'click', function () { restoreSelection(undoStack, redoStack); });
+    addListener(elements.redo, 'click', function () { restoreSelection(redoStack, undoStack); });
+    addListener(elements.reset, 'click', function () {
+      var selection = initialSelection(state.totalDuration);
+      var previous = selectionSnapshot();
+      applySnapshot({ start: selection.start, end: selection.end, enabled: true, preset: 'medium', gain: 0 });
+      saveSelection(previous);
+      renderWaveformLayout();
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-hae-mark]'), function (button) {
+      addListener(button, 'click', function () { applyTimeValue(button.dataset.haeMark, state.playhead); });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-hae-step]'), function (button) {
+      var parts = button.dataset.haeStep.split('-');
+      addListener(button, 'click', function () {
+        var current = parts[0] === 'start' ? state.selectionStart : state.selectionEnd;
+        applyTimeValue(parts[0], roundTenth(current + (parts[1] === 'plus' ? 0.1 : -0.1)));
+      });
+    });
+    addListener(elements.fileInput, 'change', function () { var file = elements.fileInput.files && elements.fileInput.files[0]; if (!importMode && file) { loadFile(file); } elements.fileInput.value = ''; });
+    addListener(elements.chooseAnother, 'click', function () { if (!importMode) { elements.fileInput.click(); } }); addListener(elements.errorChoose, 'click', function () { if (!importMode) { elements.fileInput.click(); } });
+    Array.prototype.forEach.call(elements.helpButtons || [], function (button) { addListener(button, 'click', openHelp); });
+    addListener(elements.helpClose, 'click', closeHelp); addListener(elements.helpDialog, 'close', restoreHelpFocus);
+    addListener(elements.helpDialog, 'click', function (event) { if (event.target === elements.helpDialog) { closeHelp(); } });
+    addListener(elements.fullPanel, 'pointerdown', function (event) {
+      if (state.mode !== 'editing' || event.target.closest('button')) { return; }
+      event.preventDefault(); startSeekPointer('full', elements.fullPanel, event, fullSecondsAt(event.clientX));
+    });
+    addListener(elements.fullPanel, 'pointermove', function (event) { if (!fullPointer || event.pointerId !== fullPointer.pointerId) { return; } event.preventDefault(); setPlayheadPosition(fullSecondsAt(event.clientX)); });
+    addListener(elements.fullPanel, 'pointerup', function (event) { finishSeekPointer('full', elements.fullPanel, event, true); }); addListener(elements.fullPanel, 'pointercancel', function (event) { finishSeekPointer('full', elements.fullPanel, event, false); }); addListener(elements.fullPanel, 'lostpointercapture', function (event) { finishSeekPointer('full', elements.fullPanel, event, false); });
+    addListener(elements.rangeTrack, 'pointerdown', function (event) {
+      var target = event.target.closest('[data-hae-handle], [data-hae-selection]');
+      if (!target && state.mode === 'editing' && state.totalDuration <= OVERVIEW_THRESHOLD_DURATION) { event.preventDefault(); startSeekPointer('detail', elements.rangeTrack, event, detailSecondsAt(event.clientX)); return; }
+      if (!target || state.mode !== 'editing') { return; }
+      event.preventDefault(); drag = { initial: selectionSnapshot(), kind: target.dataset.haeHandle || 'move', pointerId: event.pointerId, clientX: event.clientX, seconds: detailSecondsAt(event.clientX), start: state.selectionStart, end: state.selectionEnd, autoDirection: 0, autoFrame: 0, autoTimestamp: 0 }; elements.rangeTrack.setPointerCapture(event.pointerId);
+    });
+    addListener(elements.rangeTrack, 'pointermove', function (event) { if (detailPointer && event.pointerId === detailPointer.pointerId) { event.preventDefault(); setPlayheadPosition(detailSecondsAt(event.clientX)); return; } if (!drag || event.pointerId !== drag.pointerId) { return; } event.preventDefault(); adjustSelection(drag.kind, detailSecondsAt(event.clientX), { keepViewport: true }); updateAutoScroll(event); });
+    addListener(elements.rangeTrack, 'pointerup', function (event) { if (detailPointer && event.pointerId === detailPointer.pointerId) { finishSeekPointer('detail', elements.rangeTrack, event, true); return; } clearDrag(event); }); addListener(elements.rangeTrack, 'pointercancel', function (event) { if (detailPointer && event.pointerId === detailPointer.pointerId) { finishSeekPointer('detail', elements.rangeTrack, event, false); return; } clearDrag(event); }); addListener(elements.rangeTrack, 'lostpointercapture', function (event) { if (detailPointer && event.pointerId === detailPointer.pointerId) { finishSeekPointer('detail', elements.rangeTrack, event, false); return; } clearDrag(event); });
+    addListener(elements.startHandle, 'keydown', function (event) { handleKey(event, 'start'); }); addListener(elements.endHandle, 'keydown', function (event) { handleKey(event, 'end'); }); addListener(elements.selection, 'keydown', function (event) { handleKey(event, 'move'); }); addListener(elements.fullPlayhead, 'keydown', handlePlayheadKey);
+    addListener(elements.playFull, 'click', toggleFullPlayback); addListener(elements.playSelection, 'click', toggleSelectionPlayback);
+    addListener(elements.resetPlayhead, 'click', function () { seek(0); }); addListener(elements.confirm, 'click', async function () {
+      var result = await encodeSelection();
+      if (result && elements.useResult && !elements.helpDialog.open) { elements.useResult.focus(); }
+    });
+    function requestClose() {
+      if (importMode && typeof global.dismissOverlayById === 'function') global.dismissOverlayById('audio-editor-overlay');
+      else destroy();
+    }
+    addListener(elements.cancel, 'click', requestClose); addListener(elements.overlayClose, 'click', requestClose); addListener(elements.useResult, 'click', useResult); addListener(elements.adjust, 'click', function () {
+      clearResult(); elements.playSelection.focus();
+    });
+    addListener(elements.loudnessEnabled, 'change', function () { setLoudnessSettings({ enabled: elements.loudnessEnabled.checked }); });
+    Array.prototype.forEach.call(elements.loudnessPresets || [], function (input) { addListener(input, 'change', function () { if (input.checked) { setLoudnessSettings({ preset: input.value }); } }); });
+    addListener(elements.manualGain, 'pointerdown', function () { gainStart = selectionSnapshot(); });
+    addListener(elements.manualGain, 'lostpointercapture', function () {
+      if (!gainStart) { return; }
+      saveSelection(gainStart); gainStart = null; renderWaveformLayout();
+    });
+    addListener(elements.manualGain, 'input', function () { setLoudnessSettings({ manualGainDb: Number(elements.manualGain.value) }); });
+    addListener(elements.manualReset, 'click', resetManualGain);
+    [elements.startTime, elements.endTime, elements.duration].forEach(function (input) {
+      addListener(input, 'focus', function () { timeInputEdit = { input: input, initialValue: input.value, committed: false }; });
+      addListener(input, 'blur', function () { commitTimeInput(input); });
+      addListener(input, 'keydown', function (event) {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (timeInputEdit && timeInputEdit.input === input) { restoreTimeInput(input, timeInputEdit.initialValue); timeInputEdit = null; } input.blur(); return; }
+        if (event.key === 'Enter') { event.preventDefault(); commitTimeInput(input); input.blur(); return; }
+        var allSelected = input.selectionStart === 0 && input.selectionEnd === input.value.length;
+        var kind = timeKindForInput(input), step = event.shiftKey ? 1 : 0.1;
+        if (!allSelected || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) { return; }
+        event.preventDefault(); timeInputEdit = null;
+        if (event.key === 'Home') { applyTimeValue(kind, kind === 'end' ? state.selectionStart + MIN_SELECTION : kind === 'duration' ? MIN_SELECTION : 0); return; }
+        if (event.key === 'End') { applyTimeValue(kind, kind === 'start' ? state.selectionEnd - MIN_SELECTION : kind === 'end' ? Math.min(state.totalDuration, state.selectionStart + MAX_SELECTION_DURATION) : Math.min(MAX_SELECTION_DURATION, state.totalDuration - state.selectionStart)); return; }
+        var direction = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : 1;
+        applyTimeValue(kind, (kind === 'start' ? state.selectionStart : kind === 'end' ? state.selectionEnd : state.selectionEnd - state.selectionStart) + direction * step);
+      });
+      addListener(input, 'pointerdown', function (event) { if (state.mode !== 'editing') { return; } event.preventDefault(); timePointer = { input: input, pointerId: event.pointerId, kind: timeKindForInput(input), startX: event.clientX, initialValue: timeKindForInput(input) === 'start' ? state.selectionStart : timeKindForInput(input) === 'end' ? state.selectionEnd : state.selectionEnd - state.selectionStart, basis: selectionSnapshot(), scrubbing: false }; input.setPointerCapture(event.pointerId); });
+      addListener(input, 'pointermove', function (event) { if (!timePointer || timePointer.input !== input || event.pointerId !== timePointer.pointerId) { return; } var delta = event.clientX - timePointer.startX; if (!timePointer.scrubbing && Math.abs(delta) < 5) { return; } event.preventDefault(); timePointer.scrubbing = true; if (global.getSelection) { global.getSelection().removeAllRanges(); } applyTimeValue(timePointer.kind, roundTenth(timePointer.initialValue + delta / 5 * (event.shiftKey ? 1 : 0.1)), timePointer.basis, { keepViewport: true }); });
+      addListener(input, 'pointerup', function (event) { clearTimePointer(event, false); }); addListener(input, 'pointercancel', function (event) { clearTimePointer(event, true); }); addListener(input, 'lostpointercapture', function (event) { clearTimePointer(event, true); });
+    });
+    addListener(global, 'resize', function () { buildRuler(); drawWaveforms(); });
+  }
+
+  function handleKey(event, kind) {
+    if (state.mode !== 'editing') { return; }
+    event.stopPropagation(); var step = event.shiftKey ? 1 : 0.1, handled = true;
+    if (event.key === 'ArrowLeft') { step *= -1; }
+    else if (event.key === 'ArrowRight') { }
+    else if (event.key === 'Home') { if (kind === 'start') { adjustSelection('start', 0); } else if (kind === 'end') { adjustSelection('end', state.selectionStart + MIN_SELECTION); } else { selectedChanged(0, state.selectionEnd - state.selectionStart); } }
+    else if (event.key === 'End') { if (kind === 'start') { adjustSelection('start', state.selectionEnd - MIN_SELECTION); } else if (kind === 'end') { adjustSelection('end', state.totalDuration); } else { var moved = moveSelection(state.selectionStart, state.selectionEnd, state.totalDuration, state.totalDuration); selectedChanged(moved.start, moved.end); } }
+    else { handled = false; }
+    if (!handled) { return; }
+    event.preventDefault();
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { if (kind === 'start') { adjustSelection('start', state.selectionStart + step); } else if (kind === 'end') { adjustSelection('end', state.selectionEnd + step); } else { var movedSelection = moveSelection(state.selectionStart, state.selectionEnd, step, state.totalDuration); selectedChanged(movedSelection.start, movedSelection.end); } }
+  }
+  function handlePlayheadKey(event) {
+    if (state.mode !== 'editing') { return; }
+    var step = event.shiftKey ? 1 : 0.1;
+    if (event.key === 'ArrowLeft') { event.preventDefault(); seek(state.playhead - step); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); seek(state.playhead + step); }
+    else if (event.key === 'Home') { event.preventDefault(); seek(0); }
+    else if (event.key === 'End') { event.preventDefault(); seek(state.totalDuration); }
+  }
+
+  function init() {
+    if (typeof document === 'undefined') { return; }
+    if (!initialized) {
+      root = document.querySelector('[data-hemisphere-audio-editor]'); if (!root) { return; } initialized = true;
+      elements = {
+        target: root.querySelector('[data-hae-target]'),
+        layout: root.querySelector('[data-hae-editor-layout]'),
+        trim: root.querySelector('[data-hae-trim]'),
+        clip: root.querySelector('[data-hae-range-controls]'),
+        undo: root.querySelector('[data-hae-undo]'),
+        redo: root.querySelector('[data-hae-redo]'),
+        reset: root.querySelector('[data-hae-reset]'),
+        footer: root.querySelector('[data-hae-footer]'),
+        summary: root.querySelector('[data-hae-summary]'),
+        empty: root.querySelector('[data-hae-empty]'), loading: root.querySelector('[data-hae-loading]'), loadingFile: root.querySelector('[data-hae-loading-file]'), error: root.querySelector('[data-hae-error]'), errorMessage: root.querySelector('[data-hae-error-message]'), errorChoose: root.querySelector('[data-hae-error-choose]'), editor: root.querySelector('[data-hae-editor]'), fileInput: document.querySelector('#hae-audio-file'), fileName: root.querySelector('[data-hae-file-name]'), fileMeta: root.querySelector('[data-hae-file-meta]'), warning: root.querySelector('[data-hae-warning]'), fullPanel: root.querySelector('[data-hae-full-panel]'), fullWaveform: root.querySelector('[data-hae-waveform="full"]'), fullPlayhead: root.querySelector('[data-hae-full-playhead]'), detailWaveform: root.querySelector('[data-hae-waveform="detail"]'), detailPlayhead: root.querySelector('[data-hae-detail-playhead]'), ruler: root.querySelector('[data-hae-ruler]'), rangeTrack: root.querySelector('[data-hae-range-track]'), selection: root.querySelector('[data-hae-selection]'), startHandle: root.querySelector('[data-hae-handle="start"]'), endHandle: root.querySelector('[data-hae-handle="end"]'), startTime: root.querySelector('[data-hae-start-time]'), endTime: root.querySelector('[data-hae-end-time]'), duration: root.querySelector('[data-hae-duration]'), playhead: root.querySelector('[data-hae-playhead]'), totalTime: root.querySelector('[data-hae-total-time]'), playbackStatus: root.querySelector('[data-hae-playback-status]'), encodeMessage: root.querySelector('[data-hae-encode-message]'), result: root.querySelector('[data-hae-result]'), resultName: root.querySelector('[data-hae-result-name]'), resultRange: root.querySelector('[data-hae-result-range]'), resultAudio: root.querySelector('[data-hae-result-audio]'), useResult: root.querySelector('[data-hae-use-result]'), adjust: root.querySelector('[data-hae-adjust]'), chooseAnother: root.querySelector('[data-hae-choose-another]'), resetPlayhead: root.querySelector('[data-hae-reset-playhead]'), confirm: root.querySelector('[data-hae-confirm]'), cancel: root.querySelector('[data-hae-cancel]'), overlayClose: document.querySelector('[data-hae-overlay-close]'), playFull: root.querySelector('[data-hae-play="full"]'), playSelection: root.querySelector('[data-hae-play="selection"]'), loudnessEnabled: root.querySelector('[data-hae-loudness-enabled]'), loudnessPresets: root.querySelectorAll('[data-hae-loudness-preset]'), manualGain: root.querySelector('[data-hae-manual-gain]'), manualGainValue: root.querySelector('[data-hae-manual-gain-value]'), manualReset: root.querySelector('[data-hae-manual-reset]'), loudnessStatus: root.querySelector('[data-hae-loudness-status]'), helpButtons: root.querySelectorAll('[data-hae-help-open]'), helpDialog: document.querySelector('[data-hae-help-dialog]'), helpClose: document.querySelector('[data-hae-help-close]')
+      };
+      elements.actionButtons = [elements.resetPlayhead, elements.playFull, elements.playSelection, elements.confirm, elements.cancel];
+      bindInteractions(); syncImportModeControls(); var mock = new URLSearchParams(global.location ? global.location.search : '').get('mock'); if (mock === 'editing' || mock === 'warning') { loadMock(mock); } else { render(); }
+    }
+    if (typeof global.loadAudioVendorBundle === 'function') { global.loadAudioVendorBundle().catch(function() {}); }
+    var overlay = document.getElementById('audio-editor-overlay');
+    if (overlay && !overlay.classList.contains('open') && typeof global.openOverlay === 'function') { global.openOverlay('audio-editor-overlay'); }
+  }
+
+  function destroy() {
+    if (destroying) { return false; }
+    destroying = true;
+    var notifyDestroy = destroyHandler;
+    destroyHandler = null;
+    try {
+      loadGeneration += 1; encodeGeneration += 1; playbackGeneration += 1; cancelAnimation(); cancelAutoScroll(); safeStopSource(); invalidateResult(); invalidateLoudnessAnalysis(); resultHandler = null; audioBuffer = null; waveformPeaks = null; loudnessEnabled = true; loudnessPreset = 'medium'; manualGainDb = 0; drag = null; fullPointer = null; detailPointer = null; timePointer = null; timeInputEdit = null;
+      if (elements.helpDialog && elements.helpDialog.open) { try { elements.helpDialog.close(); } catch (error) {} }
+      var overlay = typeof document !== 'undefined' ? document.getElementById('audio-editor-overlay') : null;
+      if (overlay && overlay.classList.contains('open') && typeof global.closeOverlay === 'function') { global.closeOverlay('audio-editor-overlay'); }
+      if (themeObserver) { themeObserver.disconnect(); themeObserver = null; }
+      setImportMode(false);
+      listeners.forEach(function (item) { item[0].removeEventListener(item[1], item[2], item[3]); }); listeners = []; elements = {}; root = null; initialized = false;
+      var closing = audioContext; audioContext = null; if (closing && typeof closing.close === 'function') { try { Promise.resolve(closing.close()).catch(function () {}); } catch (error) {} }
+      state = createInitialState();
+      if (notifyDestroy) { try { notifyDestroy(); } catch (error) {} }
+      return true;
+    } finally {
+      destroying = false;
+    }
+  }
+
+  global.HemisphereAudioEditor = { init: init, destroy: destroy, getState: getState, setSelection: setSelection, loadMock: loadMock, loadFile: loadFile, seek: seek, playFull: playFull, playFullFromStart: playFullFromStart, playSelection: playSelection, pause: pause, stop: stop, encodeSelection: encodeSelection, getResult: getResult, clearResult: clearResult, setResultHandler: setResultHandler, setDestroyHandler: setDestroyHandler, setImportMode: setImportMode, getLoudnessSettings: getLoudnessSettings, setLoudnessSettings: setLoudnessSettings, resetManualGain: resetManualGain, analyzeSelectionLoudness: analyzeSelectionLoudness };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { normalizeSelection: normalizeSelection, moveSelection: moveSelection, createViewport: createViewport, viewportDurationForSelection: viewportDurationForSelection, viewportForSelection: viewportForSelection, detectAudioFormat: detectAudioFormat, validateFileSize: validateFileSize, validateDuration: validateDuration, initialSelection: initialSelection, createWaveformPeaks: createWaveformPeaks, trimAudioBuffer: trimAudioBuffer, createOutputFileName: createOutputFileName, isValidMp3Header: isValidMp3Header, copyResultMetadata: copyResultMetadata, resampleForLoudnessAnalysis: resampleForLoudnessAnalysis, applyKWeighting: applyKWeighting, measureIntegratedLoudness: measureIntegratedLoudness, measureSamplePeak: measureSamplePeak, analyzeLoudnessBuffer: analyzeLoudnessBuffer, calculateLoudnessGain: calculateLoudnessGain, applyGainToAudioBuffer: applyGainToAudioBuffer, LOUDNESS_PRESETS: LOUDNESS_PRESETS, loadFile: loadFile }; }
+}(typeof window !== 'undefined' ? window : globalThis));
+</script>
+<template data-dtp-audio-editor-boundary="end"></template>

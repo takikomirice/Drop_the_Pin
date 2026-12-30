@@ -1,8 +1,8 @@
+const { vm } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
@@ -113,7 +113,7 @@ function createHarness() {
   elements['upload-desc'].value = 'Keep description';
   elements['upload-event-at'].value = '2026-07-11T12:34';
   elements['upload-tags'].value = '#before';
-  elements['upload-status'].value = '未対応';
+  elements['upload-status'].value = 'pending';
   elements['upload-links'].textContent = 'https://example.com/keep';
   elements['folder-breadcrumb'].textContent = 'Keep folder';
   const loads = [];
@@ -141,7 +141,7 @@ function createHarness() {
       { id: 'default' }, { id: 'photo' }, { id: 'food' }, { id: 'hotel' },
       { id: 'nature' }, { id: 'shop' }, { id: 'transit' }, { id: 'warning' }
     ],
-    PIN_STATUSES: ['未対応', '対応中', '完了', '保留'],
+    PIN_STATUSES: ['pending', 'in_progress', 'done', 'on_hold'],
     canEdit: () => true,
     ensureInputPresetsLoaded: () => {
       const next = loads.shift();
@@ -189,9 +189,9 @@ test('upload UI exposes preset controls and an explicit blank registration statu
   }
   const status = indexHtml.match(/<select id="upload-status"[^>]*>([\s\S]*?)<\/select>/);
   assert.ok(status);
-  assert.match(status[1], /<option value="">未設定<\/option>/);
-  assert.ok(status[1].indexOf('value=""') < status[1].indexOf('value="未対応"'));
-  assert.match(functionSource('resetUploadState'), /upload-status'\)\.value = '未対応'/);
+  assert.match(status[1], /<option value="" data-i18n="view.status.unset">Not set<\/option>/);
+  assert.ok(status[1].indexOf('value=""') < status[1].indexOf('value="pending"'));
+  assert.match(functionSource('resetUploadState'), /upload-status'\)\.value = 'pending'/);
 });
 
 test('upload catalog loads asynchronously, excludes disabled presets, and selection does not apply', async () => {

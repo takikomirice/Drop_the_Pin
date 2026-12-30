@@ -8,7 +8,7 @@ const importUrlVectors = require('./fixtures/import-url-vectors');
 
 const codeJs = fs.readFileSync(path.join(__dirname, '..', 'Code.js'), 'utf8');
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(__dirname, '..', 'docs/guide.ja.md'), 'utf8');
 const RECEIPT_HEADERS = [
   'idempotencyKey', 'jobId', 'itemId', 'payloadHash', 'state', 'leaseOwner',
   'leaseUntil', 'pinId', 'targetFolderId', 'tempFileName', 'fileId', 'imageUrl',
@@ -106,7 +106,8 @@ function makeHarness(options = {}) {
           mapAppendFailed = true;
           throw new Error('map append failed');
         }
-        rows.push(row.slice());
+        // Google Sheets consumes one literal-input apostrophe on append.
+        rows.push(row.map(value => typeof value === 'string' ? value.replace(/^'/, '') : value));
         formulas.push(row.map(() => ''));
         audit.events.push({ type: 'sheet-append', sheet: name });
         audit.writes.push({ sheet: name, method: 'appendRow', values: row.slice(), lockHeld: audit.locks.held });
@@ -358,7 +359,7 @@ function makeHarness(options = {}) {
       },
       createFile(blob) {
         if (audit.locks.held) audit.drive.callsWhileLocked += 1;
-        const isGuide = blob && blob.name === 'ここに直接ファイルを入れてください.txt';
+        const isGuide = blob && blob.name === 'Place files directly here.txt';
         if (isGuide) audit.drive.guideCreates += 1;
         else audit.drive.creates += 1;
         if (options.failCreatePermission) {
@@ -409,6 +410,7 @@ function makeHarness(options = {}) {
     mediaFolders = { photos, audio, original, originalPhotos, originalAudio };
   }
   const spreadsheet = {
+    getSheets: () => Array.from(sheets.values()),
     getSheetByName(name) { audit.sheetLookups.push(name); return sheets.get(name) || null; },
     insertSheet(name) { audit.inserts.push(name); return makeSheet(name); }
   };
@@ -426,6 +428,7 @@ function makeHarness(options = {}) {
     releaseLock() { audit.locks.releases += 1; audit.locks.held = false; }
   };
   const context = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => spreadsheet,
       flush() {
@@ -433,9 +436,10 @@ function makeHarness(options = {}) {
         audit.locks.flushes += 1;
       },
       getUi: () => ({
-        ButtonSet: { OK: 'OK' },
+        ButtonSet: { OK: 'OK', YES_NO: 'YES_NO' },
+        Button: { YES: 'YES', NO: 'NO' },
         createMenu: () => ({ addItem() { return this; }, addToUi() {} }),
-        alert(...args) { audit.alerts.push(args); }
+        alert(...args) { audit.alerts.push(args); return options.confirmSetup; }
       })
     },
     CacheService: {
@@ -502,7 +506,6 @@ function makeHarness(options = {}) {
       + 'hashImportPayload_: typeof hashImportPayload_ === "undefined" ? null : hashImportPayload_,\n'
       + 'importPhotoAttachTempFileName_: typeof importPhotoAttachTempFileName_ === "undefined" ? null : importPhotoAttachTempFileName_,\n'
       + 'hashImportPinPayload_: typeof hashImportPinPayload_ === "undefined" ? null : hashImportPinPayload_,\n'
-      + 'openImportReceiptsSheet_: typeof openImportReceiptsSheet_ === "undefined" ? null : openImportReceiptsSheet_,\n'
       + 'isValidImportHttpUrl_: typeof isValidImportHttpUrl_ === "undefined" ? null : isValidImportHttpUrl_,\n'
       + 'IMPORT_RECEIPT_HEADERS: typeof IMPORT_RECEIPT_HEADERS === "undefined" ? null : IMPORT_RECEIPT_HEADERS\n'
       + '};',
@@ -578,40 +581,148 @@ function attachPayload(overrides = {}) {
 
 function receiptColumn(name) { return RECEIPT_HEADERS.indexOf(name); }
 
-test('setupSheet creates import_receipts with fixed headers and preserves existing rows', () => {
-  const first = makeHarness({ sheets: baseSheets(false) });
+const englishHeaders = [
+  'timestamp', 'title', 'description', 'latitude', 'longitude', 'pinColor', 'fileId', 'imageUrl',
+  'id', 'referenceUrls', 'status', 'tags', 'eventAt', 'updatedAt', 'icon', 'audioId'
+];
+
+test('setup creates English headers only on new or empty maps and leaves known maps untouched', () => {
+  for (const map of [undefined, [], [MAP_HEADERS], [englishHeaders]]) {
+    const sheets = baseSheets();
+    if (!map) delete sheets.map_info;
+    else sheets.map_info = map;
+    const h = makeHarness({ sheets });
+    h.api.setupSheet();
+    h.api.setupSheet();
+    assert.deepEqual(h.sheets.get('map_info').rows, [map?.[0] || englishHeaders]);
+  }
+});
+
+test('unknown or computed map headers stop setup, pin registration and media lookup before mutation', () => {
+  for (const [column, value, formula] of [
+    [0, 'custom'], [8, 'moved'], [6, '画像URL'], [15, 'custom'], [10, 'status'],
+    [0, 'タイムスタンプ', '="タイムスタンプ"'], [15, '', '=""']
+  ]) {
+    const sheets = baseSheets();
+    sheets.map_info = [MAP_HEADERS.slice(), existingPhotoLessPinRow()];
+    sheets.map_info[0][column] = value;
+    const formulas = MAP_HEADERS.map(() => '');
+    formulas[column] = formula || '';
+    const h = makeHarness({ sheets, sheetFormulas: { map_info: [formulas] } });
+    h.api.setupSheet();
+    assert.match(h.audit.alerts[0][1], /map_info/);
+    assert.equal(h.api.saveImportPinItem(pinPayload()).ok, false);
+    assert.throws(() => h.context.getMediaDriveAssociations_());
+    assert.deepEqual(h.audit.inserts, []);
+    assert.deepEqual(h.audit.writes, []);
+    assert.deepEqual(h.sheets.get('map_info').rows, sheets.map_info);
+  }
+});
+
+// Synthetic completed receipt hashes recorded on 78953e3, in pin / photo / audio order.
+for (const [legacy, id, ...hashes] of [
+  ['未対応', 'pending', 'ae1afd6b94174494a2ffa131c56d186b97442e7fd5939f1f11e9247c0e166abf',
+    'f594a554b29a4bb3536cc21fbe273a8f6bbfd54835ffc69b419e0976dedbd7fc', 'f5caad427cc48d3d800daa1f8f3fa3ab7fbfbbacf5a648942d864618eb21f644'],
+  ['対応中', 'in_progress', 'ac416a21e9e23f40c55ce229d3623f1a2177ce4bcd28854e631e7e387e127be1',
+    'd316dcecd5f206ecc10ab673ca9bee1927b5ff5c72fab2f2fef681ecc62edc0e', '0fc1198f0fba8ab0f5f96574550d8aa358b2aa32db7aab5cda6cde7e4b18bb0b'],
+  ['完了', 'done', 'a86cf8ec313afed00be2690157a9db48832828936ecb234a9c3a618e32f8ac86',
+    '831f09c2f3dc71a173aa2c7466556db489aff926fa6ba317b15abc57d2c7f6a6', 'a7b658e8f1f0c59e48c7b468f59d009116cae6cf7138834b8331a86da01cff86'],
+  ['保留', 'on_hold', '637fa0d8ac1d21960510b74d96a7d52d719a2d593e68d10763626b0c9e61799e',
+    '383eba0acf532da7ea97d401fc4236c4d6b00d3820a471b2ba75e387230b523c', 'b914262a5dd6a5d5b60839bf23a38274d246e0270f4a45919cf9b3c7b299cf8f'],
+  ['', '', '599fa6e86ed91bb5cad34b29ee4d2564fcef06adb4b9a9204a479f2c10c14793',
+    '974ad58e00640fd15337414341bbec0914814e7f17b39ed73f58803554f0dac2', 'b15814eebd17aeace2ebff845d12b5a02ad829012eff7fafc359ed196ab341ed']
+]) {
+  test('legacy pin and media receipts replay without rewriting history for ' + (id || 'blank'), () => {
+    const audio = require('./audio-storage-harness');
+    for (const [index, kind] of ['Pin', 'Photo', 'Audio'].entries()) {
+      const h = kind === 'Audio' ? audio.makeHarness() : makeHarness({ sheets: baseSheets() });
+      const request = kind === 'Audio'
+        ? audio.audioPayload({ audioBase64: Buffer.from(audio.validMp3Bytes(2048)).toString('base64') })
+        : kind === 'Photo' ? payload() : pinPayload();
+      function save(status) {
+        (request.pin || request).status = status;
+        return h.api['saveImport' + kind + 'Item'](request);
+      }
+      const first = save(legacy);
+      assert.equal(first.ok, true, kind);
+      const history = h.sheets.get('import_receipts').rows;
+      const map = h.sheets.get('map_info').rows;
+      assert.equal(history[1][3], hashes[index], kind);
+      assert.equal(map[1][10], id, kind);
+      map[1][10] = legacy;
+      const before = structuredClone([map, history]);
+      for (const status of [legacy, id]) {
+        const replay = save(status);
+        assert.equal(replay.deduplicated, true, kind);
+        assert.equal(replay.pin.id, first.pin.id);
+        assert.equal(replay.pin.status, id);
+      }
+      assert.equal(save(id ? '' : 'done').errorCode, 'IDEMPOTENCY_PAYLOAD_CONFLICT');
+      assert.equal(save(id === 'done' ? 'on_hold' : 'done').errorCode, 'IDEMPOTENCY_PAYLOAD_CONFLICT');
+      assert.deepEqual(structuredClone([map, history]), before);
+      assert.equal(h.audit.drive.creates, kind === 'Pin' ? 0 : 1);
+    }
+  });
+}
+
+test('setupSheet requires deliberate confirmation before adding missing history to an existing map', () => {
+  for (const confirmSetup of ['NO', 'CLOSE', undefined, 'YES']) {
+    const sheets = baseSheets(false);
+    sheets.map_info.push(existingPhotoLessPinRow());
+    const h = makeHarness({ sheets, confirmSetup });
+    h.api.setupSheet(true);
+    assert.match(h.audit.alerts[0][1], /restore.*never/s);
+    assert.equal(h.audit.alerts[0][2], 'YES_NO');
+    assert.deepEqual(h.sheets.get('map_info').rows, sheets.map_info);
+    if (confirmSetup === 'YES') {
+      assert.deepEqual(h.sheets.get('import_receipts').rows, [RECEIPT_HEADERS]);
+      assert.equal(h.api.saveImportPinItem(pinPayload()).ok, true);
+    } else {
+      assert.deepEqual(h.audit.inserts, []);
+      assert.deepEqual(h.audit.writes, []);
+    }
+  }
+});
+
+test('setupSheet cannot accept a caller argument in place of a spreadsheet UI', () => {
+  const h = makeHarness({ sheets: baseSheets(false) });
+  h.context.SpreadsheetApp.getUi = () => null;
+  assert.throws(() => h.api.setupSheet(true));
+  assert.deepEqual(h.audit.inserts, []);
+  assert.deepEqual(h.audit.writes, []);
+});
+
+test('setupSheet creates fresh history and never repairs incomplete receipt headers', () => {
+  const first = makeHarness({ sheets: {} });
   first.api.setupSheet();
+  assert.equal(first.audit.alerts.length, 1);
   assert.equal(first.audit.inserts.includes('import_receipts'), true);
   assert.deepEqual(first.sheets.get('import_receipts').rows[0].slice(0, RECEIPT_HEADERS.length), RECEIPT_HEADERS);
   assert.match(first.audit.alerts.at(-1)[1], /import_receipts/);
 
-  const existing = ['digest', 'job', 'item', 'hash', 'completed'];
-  const second = makeHarness({ sheets: { ...baseSheets(false), import_receipts: [existing] } });
-  second.api.setupSheet();
-  assert.deepEqual(second.sheets.get('import_receipts').rows[0].slice(0, RECEIPT_HEADERS.length), RECEIPT_HEADERS);
-  assert.deepEqual(second.sheets.get('import_receipts').rows[1].slice(0, existing.length), existing);
-
   const partialHeaders = RECEIPT_HEADERS.slice();
   partialHeaders[4] = 'wrong-state-header';
-  const repaired = makeHarness({ sheets: {
-    ...baseSheets(false),
-    import_receipts: [partialHeaders, ['preserved-key', 'preserved-job']]
-  } });
-  repaired.api.setupSheet();
-  assert.deepEqual(repaired.sheets.get('import_receipts').rows[0].slice(0, RECEIPT_HEADERS.length), RECEIPT_HEADERS);
-  assert.deepEqual(repaired.sheets.get('import_receipts').rows[1], ['preserved-key', 'preserved-job']);
+  for (const rows of [[], [['digest', 'job', 'item', 'hash', 'completed']], [partialHeaders, ['preserved-key', 'preserved-job']]]) {
+    const damaged = makeHarness({ sheets: { ...baseSheets(false), import_receipts: rows }, confirmSetup: 'YES' });
+    damaged.api.setupSheet();
+    assert.deepEqual(damaged.sheets.get('import_receipts').rows, rows);
+    assert.deepEqual(damaged.audit.inserts, []);
+    assert.deepEqual(damaged.audit.writes, []);
+    assert.match(damaged.audit.alerts.at(-1)[1], /Restore/);
+  }
 
-  const oldHeaders = RECEIPT_HEADERS.slice(0, 17);
-  const oldRow = ['legacy-key', 'legacy-job', 'legacy-item', 'legacy-hash', 'completed'];
-  const migrated = makeHarness({ sheets: {
-    ...baseSheets(false), import_receipts: [oldHeaders, oldRow]
-  } });
-  migrated.api.setupSheet();
-  assert.deepEqual(migrated.sheets.get('import_receipts').rows[0].slice(0, RECEIPT_HEADERS.length), RECEIPT_HEADERS);
-  assert.deepEqual(migrated.sheets.get('import_receipts').rows[1], oldRow);
+  for (const width of [16, 17]) {
+    const rows = [RECEIPT_HEADERS.slice(0, width), ['preserve-key', 'prior-job']];
+    const h = makeHarness({ sheets: { ...baseSheets(false), import_receipts: rows }, confirmSetup: 'YES' });
+    h.api.setupSheet();
+    assert.match(h.audit.alerts.at(-1)[1], /Restore/);
+    assert.deepEqual(h.audit.inserts, []);
+    assert.deepEqual(h.audit.writes, []);
+    assert.deepEqual(h.sheets.get('import_receipts').rows, rows);
+  }
 });
 
-test('setupSheet grows an exact 17-column receipt grid by appending headers once', () => {
+test('repeated setup leaves a short receipt grid and its formulas untouched', () => {
   const legacyHeaders = RECEIPT_HEADERS.slice(0, 17);
   const legacyRow = legacyHeaders.map((header) => ({
     idempotencyKey: 'legacy-key',
@@ -636,24 +747,36 @@ test('setupSheet grows an exact 17-column receipt grid by appending headers once
   harness.api.setupSheet();
 
   const receiptSheet = harness.sheets.get('import_receipts');
-  assert.deepEqual(receiptSheet.rows[0], RECEIPT_HEADERS);
-  assert.deepEqual(receiptSheet.rows[1], legacyRow);
-  assert.equal(receiptSheet.formulas[0][16], '="sourceDriveFileId"');
-  assert.equal(receiptSheet.formulas[1][11], '=IMAGE("https://example.com/photo.jpg")');
-  assert.deepEqual(harness.audit.columnInserts, [{
-    sheet: 'import_receipts', after: 17, count: 4, lockHeld: false
-  }]);
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(
-      harness.audit.writes.filter((write) => write.sheet === 'import_receipts')
-    )),
-    [{
-      sheet: 'import_receipts', method: 'setValues', row: 1, column: 18,
-      numRows: 1, numColumns: 4,
-      values: [['mediaKind', 'operationMode', 'targetPinId', 'cleanupFileId']],
-      lockHeld: false
-    }]
-  );
+  assert.deepEqual(receiptSheet.rows, [legacyHeaders, legacyRow]);
+  assert.deepEqual(receiptSheet.formulas, formulas);
+  assert.deepEqual(harness.audit.columnInserts, []);
+  assert.deepEqual(harness.audit.writes, []);
+  assert.match(harness.audit.alerts.at(-1)[1], /Restore/);
+});
+
+test('setup and CSV import preserve extra columns after complete receipt headers', () => {
+  const prior = Array(22).fill('');
+  prior[0] = 'existing';
+  prior[21] = 'memo';
+  const headers = RECEIPT_HEADERS.concat('user notes');
+  const h = makeHarness({ sheets: { ...baseSheets(), import_receipts: [headers, prior] } });
+  h.api.setupSheet();
+  assert.match(h.audit.alerts.at(-1)[0], /Initial setup complete/);
+  assert.equal(h.api.saveImportPinItem(pinPayload()).ok, true);
+  assert.deepEqual(h.sheets.get('import_receipts').rows.slice(0, 2), [headers, prior]);
+});
+
+test('a receipt sheet restored during confirmation is never modified', () => {
+  const h = makeHarness({ sheets: baseSheets(false) });
+  const restored = makeHarness({ sheets: baseSheets() }).sheets.get('import_receipts');
+  h.context.SpreadsheetApp.getUi = () => ({
+    Button: { YES: 'YES' }, ButtonSet: { YES_NO: 'YES_NO' },
+    alert() { h.sheets.set('import_receipts', restored); return 'YES'; }
+  });
+  assert.throws(() => h.api.setupSheet(), /administrator.*Restore/);
+  assert.deepEqual(h.audit.inserts, []);
+  assert.deepEqual(h.audit.writes, []);
+  assert.equal(h.sheets.get('import_receipts'), restored);
 });
 
 test('setupSheet preserves an appended receipt header formula that evaluates empty', () => {
@@ -674,7 +797,8 @@ test('setupSheet preserves an appended receipt header formula that evaluates emp
   const receiptSheet = harness.sheets.get('import_receipts');
   assert.equal(receiptSheet.formulas[0][17], '=""');
   assert.equal(receiptSheet.rows[0][17], '');
-  assert.deepEqual(receiptSheet.rows[0].slice(18), RECEIPT_HEADERS.slice(18));
+  assert.deepEqual(receiptSheet.rows[0], headerValues);
+  assert.match(harness.audit.alerts.at(-1)[1], /Restore/);
   assert.deepEqual(
     harness.audit.writes.filter((write) => write.sheet === 'import_receipts'
       && (write.method === 'setValue' || write.method === 'setValues')
@@ -687,7 +811,7 @@ test('setupSheet preserves an appended receipt header formula that evaluates emp
 
 test('authentication happens before Spreadsheet and Drive access', () => {
   const harness = makeHarness({ validToken: false, sheets: baseSheets() });
-  assert.throws(() => harness.api.saveImportPhotoItem(payload()), /編集権限/);
+  assert.throws(() => harness.api.saveImportPhotoItem(payload()), /EDIT_ACCESS_DENIED/);
   assert.deepEqual(harness.audit.sheetLookups, []);
   assert.equal(harness.audit.drive.folderGets, 0);
 });
@@ -695,7 +819,7 @@ test('authentication happens before Spreadsheet and Drive access', () => {
 test('saveImportPinItem authenticates before Spreadsheet, Lock, UUID, or Drive access', () => {
   const harness = makeHarness({ validToken: false, sheets: baseSheets() });
   assert.equal(typeof harness.api.saveImportPinItem, 'function');
-  assert.throws(() => harness.api.saveImportPinItem(pinPayload()), /編集権限/);
+  assert.throws(() => harness.api.saveImportPinItem(pinPayload()), /EDIT_ACCESS_DENIED/);
   assert.deepEqual(harness.audit.sheetLookups, []);
   assert.equal(harness.audit.locks.attempts, 0);
   assert.equal(harness.audit.uuidCalls, 0);
@@ -712,7 +836,7 @@ test('saveImportPinItem stores one photo-less pin and completes an empty-storage
     lat: 35.5, lng: 139.5, color: '#e53935', fileId: '', imageUrl: '',
     id: 'uuid-2', links: ['https://example.com/path'], status: '', tags: ['観察'],
     eventAt: '2026-07-11T10:30', updatedAt: '', icon: 'default', folderUrl: '',
-    hasAudio: false
+    hasAudio: false, permissions: { canEdit: true, canDelete: true, canDuplicate: true }
   });
   const receipt = harness.sheets.get('import_receipts').rows[1];
   assert.equal(receipt[receiptColumn('state')], 'completed');
@@ -722,7 +846,11 @@ test('saveImportPinItem stores one photo-less pin and completes an empty-storage
   assert.equal(receipt[receiptColumn('sourceDriveFileId')], '');
   assert.match(receipt[receiptColumn('payloadHash')], /^[0-9a-f]{64}$/);
   assert.equal(harness.sheets.get('map_info').rows.length, 2);
-  assert.deepEqual(harness.audit.sheetLookups, ['import_receipts', 'map_info']);
+  // Entry, claim and commit locks, then reauthorize the returned pin after release.
+  assert.deepEqual(harness.audit.sheetLookups, [
+    'config', 'members', 'import_receipts', 'map_info', 'config', 'members', 'config', 'members',
+    'config', 'members', 'map_info'
+  ]);
   assert.equal(harness.audit.locks.attempts, 2);
   assert.equal(harness.audit.drive.creates, 0);
   assert.equal(harness.audit.drive.renames, 0);
@@ -730,6 +858,31 @@ test('saveImportPinItem stores one photo-less pin and completes an empty-storage
   assert.equal(harness.audit.drive.folderGets, 0);
   assert.equal(harness.audit.drive.fileGets, 0);
   assert.equal(harness.audit.drive.searches, 0);
+});
+
+test('legacy import never projects an expired session or a newer revision onto an old response', () => {
+  for (const change of ['expired', 'version', 'duplicate']) {
+    const h = makeHarness({ sheets: baseSheets() });
+    const rows = h.sheets.get('map_info').rows;
+    h.context.CacheService.getScriptCache = () => ({ get() {
+      if (h.audit.locks.releases === 2) {
+        if (change === 'expired') return null;
+        if (change === 'version') rows[1][13] = 'newer';
+        if (change === 'duplicate') rows.push(rows[1].slice());
+      }
+      return '1';
+    } });
+    const save = () => h.api.saveImportPinItem(pinPayload());
+    if (change === 'expired') assert.throws(save, /EDIT_ACCESS_DENIED/);
+    else {
+      const result = save();
+      assert.equal(result.ok, true);
+      assert.notEqual(result.pin.permissions?.canEdit, true);
+    }
+    assert.equal(h.audit.locks.held, false);
+    assert.equal(rows[1].length, 16);
+    assert.ok(h.api.getMapData().every(pin => !('permissions' in pin)));
+  }
 });
 
 test('saveImportPinItem deduplicates replay and rejects changed or photo payloads for the same key', () => {
@@ -773,12 +926,12 @@ test('saveImportPinItem does not auto-create a missing receipt sheet', () => {
   const result = harness.api.saveImportPinItem(pinPayload());
   assert.equal(result.errorCode, 'IMPORT_RECEIPT_SHEET_MISSING');
   assert.deepEqual(harness.audit.inserts, []);
-  assert.deepEqual(harness.audit.sheetLookups, ['import_receipts']);
+  assert.deepEqual(harness.audit.sheetLookups, ['config', 'members', 'import_receipts']);
   assert.equal(harness.audit.locks.attempts, 0);
   assert.equal(harness.audit.uuidCalls, 0);
 });
 
-test('saveImportPinItem strict validation rejects every unsafe field before Spreadsheet, Lock, UUID, map, or Drive', () => {
+test('saveImportPinItem strict validation rejects every unsafe field after access checks but before pin reads, Lock, UUID, map, or Drive', () => {
   const cases = [
     [{ jobId: '' }, 'INVALID_IMPORT_PAYLOAD'],
     [{ jobId: '=formula', idempotencyKey: '=formula:csv-item-1' }, 'INVALID_IMPORT_PAYLOAD'],
@@ -820,7 +973,7 @@ test('saveImportPinItem strict validation rejects every unsafe field before Spre
     const result = harness.api.saveImportPinItem(pinPayload(changes));
     assert.equal(result.ok, false, JSON.stringify(changes));
     assert.equal(result.errorCode, expectedCode, JSON.stringify(changes));
-    assert.deepEqual(harness.audit.sheetLookups, [], JSON.stringify(changes));
+    assert.deepEqual(harness.audit.sheetLookups, ['config', 'members'], JSON.stringify(changes));
     assert.equal(harness.audit.locks.attempts, 0, JSON.stringify(changes));
     assert.equal(harness.audit.uuidCalls, 0, JSON.stringify(changes));
     assert.equal(harness.audit.writes.length, 0, JSON.stringify(changes));
@@ -927,21 +1080,26 @@ test('saveMapData round-trips user apostrophes without treating them as protecti
   assert.deepEqual(JSON.parse(JSON.stringify(pins.map((pin) => pin.tags[0]))), values);
 });
 
+test('saveMapData rejects inline photos before creating any pin, history or Drive file', () => {
+  const harness = makeHarness({ sheets: baseSheets() });
+  for (const base64 of ['data:image/jpeg;base64,/9j/', '', false]) {
+    const result = harness.api.saveMapData(payload({ base64 }));
+    assert.equal(result.ok, false);
+    assert.match(result.error, /photo/);
+  }
+  assert.deepEqual(harness.audit.writes, []);
+  assert.equal(harness.audit.drive.creates, 0);
+});
+
 test('saveMapData and photo import share formula-safe B, C, and L storage', () => {
   const harness = makeHarness({ sheets: baseSheets() });
   const withoutPhoto = harness.api.saveMapData({
-    __editToken: 'valid-token', title: '=no-photo', description: '+description',
+    __editToken: 'valid-token', requestId: null, base64: null, title: '=no-photo', description: '+description',
     tags: ['@tag'], color: '#e53935', icon: 'default', status: ''
   });
   assert.equal(withoutPhoto.ok, true);
+  assert.deepEqual([withoutPhoto.fileId, withoutPhoto.imageUrl, withoutPhoto.folderUrl], ['', '', '']);
   assert.equal(harness.audit.drive.creates, 0);
-
-  const withPhoto = harness.api.saveMapData({
-    __editToken: 'valid-token', title: '=normal', description: '@description',
-    tags: ['-tag'], color: '#e53935', icon: 'default', status: '',
-    base64: 'data:image/jpeg;base64,/9j/', filename: 'normal.jpg', targetFolderId: 'folder-1'
-  });
-  assert.equal(withPhoto.ok, true);
 
   const photoRequest = payload({
     title: '+photo', description: '=description', tags: ['@photo-tag']
@@ -965,8 +1123,8 @@ test('saveMapData and photo import share formula-safe B, C, and L storage', () =
     assert.equal(/^[=+\-@\t\r]/.test(row[11]), false);
     assert.equal(row[10], '');
   }
-  assert.equal(harness.sheets.get('map_info').rows.length, 4);
-  assert.equal(harness.audit.drive.creates, 2);
+  assert.equal(harness.sheets.get('map_info').rows.length, 3);
+  assert.equal(harness.audit.drive.creates, 1);
 });
 
 test('saveImportPinItem normalizes strict common fields while preserving blank status and unplaced coordinates', () => {
@@ -1195,14 +1353,28 @@ test('photo-less receipts contain only hashes, ids, state, lease metadata, and e
   });
 });
 
-test('missing receipt sheet is created by photo save without running setupSheet', () => {
-  const harness = makeHarness({ sheets: baseSheets(false) });
-  const result = harness.api.saveImportPhotoItem(payload());
-  assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(harness.audit.inserts, ['import_receipts']);
-  assert.deepEqual(harness.sheets.get('import_receipts').rows[0], RECEIPT_HEADERS);
-  assert.equal(harness.sheets.get('map_info').rows.length, 2);
-});
+for (const [kind, data] of [
+  ['photo', payload()], ['Drive', payload({ sourceDriveFileId: 'source_photo_123456' })],
+  ['attachment', attachPayload()], ['CSV and GeoJSON', pinPayload()]
+]) {
+  test(kind + ' stops before Drive or sheet mutations when receipt history is unavailable', () => {
+    for (const rows of [null, [], [['wrong']], [RECEIPT_HEADERS.slice(0, 16)], [RECEIPT_HEADERS.slice(0, 17)]]) {
+      const sheets = baseSheets(false);
+      sheets.map_info.push(existingPhotoLessPinRow());
+      if (rows) sheets.import_receipts = rows;
+      const h = makeHarness({ sheets });
+      const result = data.base64 ? h.api.saveImportPhotoItem(data) : h.api.saveImportPinItem(data);
+      assert.equal(result.errorCode, rows ? 'IMPORT_RECEIPT_CORRUPTED' : 'IMPORT_RECEIPT_SHEET_MISSING', JSON.stringify(result));
+      assert.equal(result.retryable, false);
+      assert.match(result.error, /Copy your input.*administrator.*Restore/);
+      assert.doesNotMatch(result.error, /setupSheet/);
+      assert.deepEqual(h.audit.inserts, []);
+      assert.deepEqual(h.audit.writes, []);
+      assert.equal(h.audit.drive.fileGets + h.audit.drive.folderGets + h.audit.drive.creates, 0);
+      assert.equal(h.audit.locks.held, false);
+    }
+  });
+}
 
 test('strict validation rejects malformed payloads before receipt, Drive, or map writes', () => {
   const cases = [
@@ -1228,7 +1400,7 @@ test('strict validation rejects malformed payloads before receipt, Drive, or map
     assert.match(result.errorCode, /INVALID|IDEMPOTENCY/);
     assert.equal(harness.audit.writes.length, 0);
     assert.equal(harness.audit.drive.creates, 0);
-    assert.equal(harness.audit.sheetLookups.length, 0);
+    assert.deepEqual(harness.audit.sheetLookups, ['config', 'members']);
   });
 });
 
@@ -1250,7 +1422,11 @@ test('strict server color, icon, and status allowlists match the client catalogs
 
   assert.deepEqual(serverColors, clientColors);
   assert.deepEqual(serverIcons, clientIcons);
-  assert.deepEqual(serverStatuses, clientStatuses);
+  const { PinData } = makeHarness().api;
+  assert.deepEqual(serverStatuses, clientStatuses.map(PinData.normalizeStatus));
+  const draftStatuses = indexHtml.match(/const REGISTRATION_STATUSES = \[([^\]]*)\];/)[1]
+    .match(/'([^']+)'/g).map((value) => value.slice(1, -1));
+  assert.deepEqual(serverStatuses, draftStatuses);
 });
 
 test('normal API rejects an invalid receipt schema without creating or rewriting it', () => {
@@ -1266,7 +1442,7 @@ test('normal API rejects an invalid receipt schema without creating or rewriting
   assert.equal(harness.audit.drive.creates, 0);
 });
 
-test('receipt auto-migration rejects reordered duplicate and missing-middle headers without mutation', () => {
+test('receipt validation rejects reordered duplicate and missing-middle headers without mutation', () => {
   const malformedHeaders = [
     (() => { const headers = RECEIPT_HEADERS.slice(); [headers[2], headers[3]] = [headers[3], headers[2]]; return headers; })(),
     (() => { const headers = RECEIPT_HEADERS.slice(); headers[5] = headers[4]; return headers; })(),
@@ -1315,73 +1491,47 @@ test('photo save rejects an evaluated-empty formula in the receipt header suffix
   assert.equal(harness.audit.drive.fileGets + harness.audit.drive.folderGets, 0);
 });
 
-test('legacy 16-column schema reproduces the prior IMPORT_RECEIPT_CORRUPTED failure before claim or Drive access', () => {
-  const legacyHeaders = RECEIPT_HEADERS.slice(0, 16);
-  const harness = makeHarness({ sheets: {
-    ...baseSheets(false), import_receipts: [legacyHeaders]
-  } });
-
-  assert.throws(
-    () => harness.api.openImportReceiptsSheet_(),
-    (error) => error && error.code === 'IMPORT_RECEIPT_CORRUPTED' && error.retryable === false
-  );
-  assert.equal(harness.audit.uuidCalls, 0, 'receipt claim must not start');
-  assert.equal(harness.audit.locks.attempts, 0, 'receipt claim lock must not start');
-  assert.equal(harness.audit.drive.fileGets + harness.audit.drive.folderGets + harness.audit.drive.creates, 0);
-  assert.equal(harness.sheets.get('map_info').rows.length, 1, 'map persistence must not start');
+test('receipt validation rejects hidden formulas and partial-grid data under missing headers', () => {
+  for (const value of ['unexpected', false, '']) {
+    const row = Array(18).fill('');
+    row[0] = 'preserve';
+    row[17] = value;
+    const rows = [RECEIPT_HEADERS.slice(0, 17), row];
+    const formulas = [[], Array(18).fill('')];
+    if (value === '') formulas[1][17] = '=""';
+    const h = makeHarness({
+      sheets: { ...baseSheets(false), import_receipts: rows },
+      sheetFormulas: { import_receipts: formulas },
+      sheetMaxColumns: { import_receipts: 18 }
+    });
+    assert.equal(h.api.saveImportPhotoItem(payload()).errorCode, 'IMPORT_RECEIPT_CORRUPTED');
+    assert.deepEqual(h.sheets.get('import_receipts').rows, rows);
+    assert.deepEqual(h.audit.columnInserts, []);
+    assert.deepEqual(h.audit.writes, []);
+    assert.equal(h.audit.drive.creates, 0);
+  }
 });
 
-test('photo save auto-migrates the exact legacy 16-column receipt schema before Drive access', () => {
-  const legacyHeaders = RECEIPT_HEADERS.slice(0, 16);
-  const legacyRow = [
-    'legacy-key', 'legacy-job', 'legacy-item', 'legacy-hash', 'completed', '', '',
-    'legacy-pin', 'folder-1', '__drop_pin_import_legacy-pin.jpg', 'legacy-file',
-    'https://drive.google.com/thumbnail?id=legacy-file',
-    'https://drive.google.com/drive/folders/folder-1',
-    '2026-07-10T00:00:00.000Z', '2026-07-10T00:00:00.000Z', ''
-  ];
-  const harness = makeHarness({
-    sheetMaxColumns: { import_receipts: 16 },
-    sheets: {
-      ...baseSheets(false),
-      import_receipts: [legacyHeaders, legacyRow]
-    }
+for (const width of [16, 17]) {
+  test(`photo save rejects the exact ${width}-column grid before a claim or Drive access`, () => {
+    const rows = [RECEIPT_HEADERS.slice(0, width), ['prior-key', 'prior-job']];
+    const h = makeHarness({
+      sheetMaxColumns: { import_receipts: width },
+      sheets: { ...baseSheets(false), import_receipts: rows }
+    });
+    const result = h.api.saveImportPhotoItem(payload());
+    assert.equal(result.errorCode, 'IMPORT_RECEIPT_CORRUPTED');
+    assert.equal(result.retryable, false);
+    assert.deepEqual(h.sheets.get('import_receipts').rows, rows);
+    assert.deepEqual(h.audit.columnInserts, []);
+    assert.deepEqual(h.audit.writes, []);
+    assert.equal(h.audit.uuidCalls, 0);
+    assert.equal(h.audit.locks.attempts, 0);
+    assert.equal(h.audit.drive.fileGets + h.audit.drive.folderGets + h.audit.drive.creates, 0);
   });
+}
 
-  const result = harness.api.saveImportPhotoItem(payload());
-
-  assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(harness.sheets.get('import_receipts').rows[0], RECEIPT_HEADERS);
-  assert.deepEqual(harness.sheets.get('import_receipts').rows[1], legacyRow);
-  const migrationWrite = harness.audit.writes.find((write) => (
-    write.sheet === 'import_receipts'
-      && write.row === 1
-      && write.column === 17
-      && write.numRows === 1
-      && write.numColumns === 5
-  ));
-  assert.ok(migrationWrite, 'migration must write only the five appended header cells');
-  assert.deepEqual(harness.audit.columnInserts, [{
-    sheet: 'import_receipts', after: 16, count: 5, lockHeld: true
-  }]);
-  assert.equal(harness.audit.locks.nestedAttempts, 0);
-  assert.equal(harness.audit.locks.releases, harness.audit.locks.attempts);
-
-  const replay = harness.api.saveImportPhotoItem(payload());
-  assert.equal(replay.ok, true);
-  assert.equal(replay.deduplicated, true);
-  assert.equal(harness.audit.writes.filter((write) => (
-    write.sheet === 'import_receipts'
-      && write.row === 1
-      && write.column === 17
-      && write.numRows === 1
-      && write.numColumns === 5
-  )).length, 1, 'repeated saves must not repeat the schema migration');
-  assert.equal(harness.audit.drive.creates, 1);
-  assert.equal(harness.sheets.get('map_info').rows.length, 2);
-});
-
-test('legacy 17-column completed receipt replays as photo without rewriting its row', () => {
+test('a completed photo receipt requires intact headers to replay without rewriting its row', () => {
   const initial = makeHarness({ sheets: baseSheets() });
   const first = initial.api.saveImportPhotoItem(payload());
   assert.equal(first.ok, true, JSON.stringify(first));
@@ -1397,34 +1547,37 @@ test('legacy 17-column completed receipt replays as photo without rewriting its 
     }
   });
 
-  const replay = replayHarness.api.saveImportPhotoItem(payload());
+  const blocked = replayHarness.api.saveImportPhotoItem(payload());
+  assert.equal(blocked.errorCode, 'IMPORT_RECEIPT_CORRUPTED');
+  assert.deepEqual(replayHarness.audit.writes, []);
+  assert.deepEqual(replayHarness.audit.columnInserts, []);
+  assert.equal(replayHarness.audit.drive.creates, 0);
+  assert.deepEqual(replayHarness.sheets.get('import_receipts').rows, [legacyHeaders, legacyRow]);
 
+  const restored = makeHarness({ sheets: {
+    ...baseSheets(), map_info: initial.sheets.get('map_info').rows,
+    import_receipts: [RECEIPT_HEADERS, legacyRow]
+  } });
+  const replay = restored.api.saveImportPhotoItem(payload());
   assert.equal(replay.ok, true, JSON.stringify(replay));
   assert.equal(replay.deduplicated, true);
-  assert.equal(replay.pin.imageUrl, 'https://drive.google.com/thumbnail?id=file-0000000001&sz=w1920');
-  assert.deepEqual(replayHarness.sheets.get('import_receipts').rows[1], legacyRow);
-  assert.deepEqual(replayHarness.audit.columnInserts, [{
-    sheet: 'import_receipts', after: 17, count: 4, lockHeld: true
-  }]);
+  assert.equal(replay.pin.imageUrl, first.pin.imageUrl);
+  assert.deepEqual(restored.sheets.get('import_receipts').rows[1], legacyRow);
+  assert.deepEqual(restored.audit.writes, []);
 });
 
-test('legacy receipt migration lock contention is retryable and performs no schema or Drive write', () => {
-  const legacyHeaders = RECEIPT_HEADERS.slice(0, 16);
-  const harness = makeHarness({ lockAcquired: false, sheets: {
-    ...baseSheets(false), import_receipts: [legacyHeaders]
-  } });
-  const result = harness.api.saveImportPhotoItem(payload());
+test('receipt claim lock contention is retryable and performs no schema or Drive write', () => {
+  const harness = makeHarness({ lockAcquired: false, sheets: baseSheets() });
+  const result = harness.api.saveImportPinItem(pinPayload());
   assert.equal(result.errorCode, 'IMPORT_ITEM_IN_PROGRESS');
   assert.equal(result.retryable, true);
-  assert.deepEqual(harness.sheets.get('import_receipts').rows, [legacyHeaders]);
+  assert.deepEqual(harness.sheets.get('import_receipts').rows, [RECEIPT_HEADERS]);
   assert.equal(harness.audit.writes.length, 0);
   assert.equal(harness.audit.drive.creates, 0);
 });
 
-test('legacy receipt migration enables device and managed Drive photos', () => {
-  const deviceHarness = makeHarness({ sheets: {
-    ...baseSheets(false), import_receipts: [RECEIPT_HEADERS.slice(0, 16)]
-  } });
+test('current receipt schema supports device and managed Drive photos', () => {
+  const deviceHarness = makeHarness({ sheets: baseSheets() });
   const deviceRequests = [
     payload({ itemId: 'item-1', idempotencyKey: 'job-1:item-1', filename: 'one.jpg', title: '一枚目' }),
     payload({ itemId: 'item-2', idempotencyKey: 'job-1:item-2', filename: 'two.jpg', title: '二枚目' })
@@ -1435,9 +1588,7 @@ test('legacy receipt migration enables device and managed Drive photos', () => {
   assert.equal(deviceHarness.sheets.get('map_info').rows.length, 3);
   assert.equal(deviceHarness.sheets.get('import_receipts').rows.length, 3);
 
-  const driveHarness = makeHarness({ sheets: {
-    ...baseSheets(false), import_receipts: [RECEIPT_HEADERS.slice(0, 16)]
-  } });
+  const driveHarness = makeHarness({ sheets: baseSheets() });
   driveHarness.rootFolder.seedFile('photo_MIGRATEAAAAA', 'drive.jpg');
   const driveRequest = payload({
     sourceDriveFileId: 'photo_MIGRATEAAAAA', targetFolderId: '', title: 'Drive写真'
@@ -1449,10 +1600,8 @@ test('legacy receipt migration enables device and managed Drive photos', () => {
   assert.equal(driveHarness.sheets.get('map_info').rows.length, 2);
 });
 
-test('response loss after legacy migration retries without duplicate photo map row or receipt', () => {
-  const harness = makeHarness({ failCreateAfterFileOnce: true, sheets: {
-    ...baseSheets(false), import_receipts: [RECEIPT_HEADERS.slice(0, 16)]
-  } });
+test('response loss retries without duplicate photo map row or receipt', () => {
+  const harness = makeHarness({ failCreateAfterFileOnce: true, sheets: baseSheets() });
   const request = payload({ title: '応答喪失後の再試行' });
   const lost = harness.api.saveImportPhotoItem(request);
   assert.equal(lost.errorCode, 'DRIVE_MANAGED_COPY_CREATE_FAILED');
@@ -1765,6 +1914,7 @@ test('attach-existing-pin decodes a protected existing title before managed JPEG
 
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.pin.title, '=既存ピン');
+  assert.deepEqual({ ...result.pin.permissions }, { canEdit: true, canDelete: true, canDuplicate: true });
   assert.equal(harness.filesById.get(result.pin.fileId).name, '=既存ピン.jpg');
   assert.equal(harness.sheets.get('map_info').rows[1][1], protectedTitle);
 });
@@ -1773,7 +1923,7 @@ test('attach-existing-pin rejects missing, already photographed, and stale targe
   const missing = makeHarness({ sheets: baseSheets() });
   const notFound = missing.api.saveImportPhotoItem(attachPayload());
   assert.equal(notFound.errorCode, 'PIN_PHOTO_ATTACH_TARGET_NOT_FOUND');
-  assert.equal(notFound.error, '写真を追加するピンが見つかりません。画面を再読み込みしてください。');
+  assert.equal(notFound.error, 'Pin not found. Reload the page.');
   assert.equal(missing.audit.drive.creates, 0);
 
   for (const existingPhoto of [
@@ -1785,7 +1935,7 @@ test('attach-existing-pin rejects missing, already photographed, and stale targe
     const harness = makeHarness({ sheets });
     const result = harness.api.saveImportPhotoItem(attachPayload());
     assert.equal(result.errorCode, 'PIN_PHOTO_ATTACH_ALREADY_HAS_PHOTO');
-    assert.equal(result.error, 'このピンには既に写真が登録されています。');
+    assert.equal(result.error, 'This pin already has a photo.');
     assert.equal(harness.audit.drive.creates, 0);
   }
 
@@ -1794,7 +1944,7 @@ test('attach-existing-pin rejects missing, already photographed, and stale targe
   const stale = makeHarness({ sheets: staleSheets });
   const conflict = stale.api.saveImportPhotoItem(attachPayload());
   assert.equal(conflict.errorCode, 'PIN_PHOTO_ATTACH_CONFLICT');
-  assert.equal(conflict.error, 'ピンが別の操作で更新されました。画面を再読み込みしてから再試行してください。');
+  assert.equal(conflict.error, 'The pin was updated elsewhere. Reload the page and try again.');
   assert.equal(stale.audit.drive.creates, 0);
 });
 
@@ -1901,7 +2051,7 @@ test('photo attach map failure leaves the source in Inbox and retry moves it aft
 
   const failed = harness.api.saveImportPhotoItem(request);
   assert.equal(failed.errorCode, 'PIN_PHOTO_ATTACH_MAP_UPDATE_FAILED');
-  assert.equal(failed.error, '写真ファイルは準備できましたが、ピンへ設定できませんでした。再試行してください。');
+  assert.equal(failed.error, 'The photo is ready but could not be attached to the pin. Try again.');
   assert.equal(harness.audit.drive.creates, 1);
   assert.equal(harness.audit.drive.moves, 0);
   assert.equal(harness.audit.drive.trashes, 0);
@@ -1941,7 +2091,7 @@ test('attach-existing-pin maps managed JPEG creation denial to its operation-spe
   const result = harness.api.saveImportPhotoItem(attachPayload());
 
   assert.equal(result.errorCode, 'PIN_PHOTO_ATTACH_FILE_CREATE_FAILED');
-  assert.equal(result.error, '表示用の写真を作成できませんでした。Driveの保存権限を確認してください。');
+  assert.equal(result.error, 'Could not create a display copy. Check your Drive permissions.');
   assert.equal(harness.sheets.get('map_info').rows[1][6], '');
 });
 
@@ -2065,7 +2215,7 @@ test('Workspace link-sharing denial is specific, non-retryable, journaled, and s
   assert.equal(result.ok, false);
   assert.equal(result.errorCode, 'DRIVE_LINK_SHARING_DENIED');
   assert.equal(result.retryable, false);
-  assert.match(result.error, /共有設定.*共有変更権限.*組織の共有制限/);
+  assert.match(result.error, /inherited folder sharing.*permission to change file sharing.*organization restrictions/);
   const receipt = harness.sheets.get('import_receipts').rows[1];
   assert.equal(receipt[receiptColumn('lastErrorCode')], 'DRIVE_LINK_SHARING_DENIED');
   assert.equal(harness.sheets.get('map_info').rows.length, 1);
@@ -3100,7 +3250,7 @@ test('different job items claim independently and create distinct pins and files
   assert.equal(harness.sheets.get('import_receipts').rows.length, 3);
 });
 
-test('README summarizes receipt-backed duplicate prevention and retry behavior', () => {
+test('Japanese guide summarizes receipt-backed duplicate prevention and retry behavior', () => {
   assert.match(readme, /import_receipts/);
   assert.match(readme, /重複防止と再試行管理/);
   assert.match(readme, /応答喪失時の重複防止/);

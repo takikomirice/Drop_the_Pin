@@ -60,7 +60,8 @@ test('cancel is idempotent and retry preserves identity while invoking generic h
     ['cancel', first.idempotencyKey, 'user'],
     ['retry', first.idempotencyKey]
   ]);
-  assert.equal(shell.getReturnTarget(), 'add-menu-overlay');
+  assert.equal(retried.returnOverlayId, 'add-menu-overlay');
+  assert.equal('getReturnTarget' in shell, false);
 });
 
 test('shell rejects unsupported source, mode, and selection limits before creating an operation', () => {

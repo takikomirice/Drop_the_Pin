@@ -1,9 +1,10 @@
+const { labelsIn, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function countId(id) {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -43,17 +44,18 @@ function functionBody(name) {
   assert.fail(`Could not parse ${name}`);
 }
 
-test('top bar exposes Data independently and keeps the four persistent utilities in Other', () => {
+test('top bar exposes Data independently and keeps settings, help and storage in Other', () => {
   assert.equal(countId('data-toggle'), 1);
   assert.equal(countId('more-menu-toggle'), 1);
   assert.equal(countId('more-menu'), 1);
 
   const menu = elementBlock('more-menu', 'mode-badge');
-  ['settings-toggle', 'help-open-btn', 'theme-toggle', 'more-root-drive-link']
+  ['settings-toggle', 'help-open-btn', 'more-root-drive-link']
     .forEach((id) => assert.equal((menu.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, id));
   assert.match(menu, />設定</);
   assert.match(menu, />使い方</);
-  assert.match(menu, />テーマ</);
+  assert.equal(countId('theme-toggle'), 1);
+  assert.match(elementBlock('glass-options', 'glass-fold'), /id="theme-toggle"/);
   assert.match(menu, />保存先Driveを開く</);
 });
 
@@ -81,7 +83,7 @@ test('settings and Data are separate workbenches and all legacy operation IDs re
   assert.doesNotMatch(data, /音声ID|audioBase64|sourceDriveFileId/);
   assert.doesNotMatch(data, /ルート(?:の)?書出|ルートエクスポート/);
   ['renderCsvInterchangeBusy', 'renderGeoJsonInterchangeBusy', 'renderTrackImportBusy']
-    .forEach((name) => assert.match(functionBody(name), /'取込'/, `${name} must restore the compact Data label`));
+    .forEach((name) => assert.match(labelsIn(functionBody(name)), /'取込'/, `${name} must restore the compact Data label`));
   assert.doesNotMatch(functionBody('renderTrackImportBusy'), /トラックインポート|トラックを(?:読み込み|保存)/);
 
   const addMenu = elementBlock('add-menu-overlay', 'upload-overlay');
@@ -150,7 +152,7 @@ test('GPX and GeoJSON routes share the Pencil 12 route Preview without resume se
   assert.match(preview, />再試行</);
   assert.doesNotMatch(preview, /失敗分だけ再開|残りを再開/);
   assert.doesNotMatch(preview, />トラック|トラック名|トラックを保存/);
-  assert.match(indexHtml, /\.route-preview-grid\s*\{[^}]*flex:\s*1 1 auto;[^}]*overflow:\s*hidden;/);
+  assert.match(indexHtml, /\.route-preview-grid\s*\{[^}]*flex:\s*1 1 auto;[^}]*overflow-y:\s*auto;/);
   assert.match(indexHtml, /\.input-presets-workbench\s*\{[^}]*min-height:\s*0;[^}]*flex:\s*1 1 auto;/);
 
   assert.match(indexHtml, /trackImportController\s*=\s*TrackFileImportUI\.create/);

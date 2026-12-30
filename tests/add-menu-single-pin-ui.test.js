@@ -1,10 +1,10 @@
+const { labelsIn, vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function countId(id) {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -216,7 +216,7 @@ test('cancel and backdrop preserve File/Object URL cleanup and visible save stat
 
   assert.equal(countId('upload-form-status'), 1);
   const formState = functionBody('refreshUploadFormState');
-  assert.match(formState, /保存しています/);
+  assert.match(labelsIn(formState), /保存しています/);
   assert.match(formState, /state\.upload\.saveError/);
   const save = functionBody('saveNewPin');
   assert.match(save, /state\.upload\.saving = true/);

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { createHarness } = require('./drive-photo-import-server-harness');
+const { MAP_HEADERS, pinRow } = require('./audio-storage-harness');
 const { loadDriveClientModules } = require('./drive-photo-import-client-harness');
 
 const codeJs = fs.readFileSync(path.join(__dirname, '..', 'Code.js'), 'utf8');
@@ -40,7 +41,7 @@ test('legacy photo listing delegates to a root-only inbox without exposing folde
   const result = harness.api.listDrivePhotoImportFolder(harness.tokenPayload({ folderId: '' }));
 
   assert.equal(result.ok, true);
-  assert.deepEqual(plain(result.folder), { id: '', name: '取込Inbox', isRoot: true });
+  assert.deepEqual(plain(result.folder), { id: '', name: 'Import inbox', isRoot: true });
   assert.equal(result.parent, null);
   assert.deepEqual(plain(result.folders), []);
   assert.deepEqual(plain(result.photos).map((item) => [item.name, item.kind]), [
@@ -90,14 +91,13 @@ test('photo inbox excludes managed IDs and completed source IDs while leaving un
     'folderUrl', 'createdAt', 'updatedAt', 'lastErrorCode', 'sourceDriveFileId',
     'mediaKind', 'operationMode', 'targetPinId', 'cleanupFileId'
   ];
-  const mapHeaders = ['ID', 'ファイルID', '音声ID'];
   const receipt = Array(receiptHeaders.length).fill('');
   receipt[receiptHeaders.indexOf('state')] = 'completed';
   receipt[receiptHeaders.indexOf('pinId')] = 'pin-source';
   receipt[receiptHeaders.indexOf('sourceDriveFileId')] = 'source_completed_A';
   receipt[receiptHeaders.indexOf('mediaKind')] = 'photo';
   const harness = createHarness({ sheets: {
-    map_info: [mapHeaders, ['pin-managed', 'managed_photo_AAA', '']],
+    map_info: [MAP_HEADERS, pinRow({ id: 'pin-managed', fileId: 'managed_photo_AAA' })],
     import_receipts: [receiptHeaders, receipt]
   } });
   seedStructure(harness);
@@ -188,7 +188,7 @@ test('photo read rejects completed root sources and proven managed root files ju
   completed[receiptHeaders.indexOf('sourceDriveFileId')] = 'completed_photo_A';
   completed[receiptHeaders.indexOf('mediaKind')] = 'photo';
   const harness = createHarness({ sheets: {
-    map_info: [['ID', 'ファイルID', '音声ID'], ['pin-managed-photo', 'managed_photo_AAA', '']],
+    map_info: [MAP_HEADERS, pinRow({ id: 'pin-managed-photo', fileId: 'managed_photo_AAA' })],
     import_receipts: [receiptHeaders, completed]
   } });
   seedStructure(harness);

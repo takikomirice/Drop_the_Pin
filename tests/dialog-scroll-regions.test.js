@@ -4,7 +4,8 @@ const path = require('node:path');
 const test = require('node:test');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
-const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 
 function blockAfter(source, marker) {
   const markerIndex = source.indexOf(marker);
@@ -48,7 +49,8 @@ test('generic headers and primary actions remain visible without introducing ano
 test('workbenches keep fixed headers and one contained body scroller', () => {
   const sheet = blockAfter(css, '.workbench-sheet');
   const header = blockAfter(css, '.workbench-header');
-  const content = blockAfter(css, '.workbench-content');
+  const content = css.match(/^\s*\.workbench-content\s*\{([^}]*)\}/m)?.[1];
+  assert.ok(content, 'missing standalone .workbench-content rule');
 
   assert.match(sheet, /min-height:\s*0/);
   assert.match(sheet, /overflow:\s*hidden/);
@@ -59,7 +61,7 @@ test('workbenches keep fixed headers and one contained body scroller', () => {
   assert.match(css, /\.settings-list\s*>\s*\.inline-actions:last-child[^\{]*\{[^}]*position:\s*sticky[^}]*bottom:\s*0/);
 });
 
-test('route and import previews keep their shell hidden and panes independently contained', () => {
+test('route and import previews contain scrolling inside their fixed shells', () => {
   ['.route-preview-sheet', '.drive-photo-import-sheet', '.import-preview-sheet', '.input-presets-sheet']
     .forEach((selector) => {
       const rule = blockAfter(css, selector);
@@ -70,8 +72,7 @@ test('route and import previews keep their shell hidden and panes independently 
     });
 
   [
-    '.route-preview-editor', '.route-preview-summary', '.import-preview-list-pane',
-    '.import-preview-editor', '.import-preview-photo-pane', '#drive-photo-import-folder-list',
+    '.route-preview-grid ',
     '#drive-photo-import-photo-list', '.input-preset-list'
   ].forEach((selector) => {
     const rule = blockAfter(css, selector);
@@ -92,16 +93,18 @@ test('mobile route and preset layouts remove the outer double scroll', () => {
 
   assert.doesNotMatch(mobile, /\.input-presets-sheet\s*,\s*\.route-preview-sheet\s*\{[^}]*overflow-y:\s*auto/);
   assert.match(mobile, /\.input-presets-sheet\s*,\s*\.route-preview-sheet\s*\{[^}]*overflow:\s*hidden/);
-  assert.match(mobile, /\.route-preview-grid\s*\{[^}]*display:\s*grid[^}]*overflow:\s*hidden/);
-  assert.match(mobile, /\.route-preview-editor\s*,\s*\.route-preview-summary\s*\{[^}]*overflow-y:\s*auto/);
+  assert.doesNotMatch(mobile, /\.route-preview-grid\s*\{[^}]*(?:grid-template-rows|overflow:\s*hidden)/);
+  assert.doesNotMatch(css, /\.route-preview-editor\s*,\s*\.route-preview-summary\s*\{[^}]*overflow-y:\s*auto/);
   assert.match(mobile, /\.input-presets-workbench\s*\{[^}]*display:\s*grid[^}]*overflow:\s*hidden/);
-  assert.match(mobile, /grid-template-rows:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/);
+  assert.match(mobile, /\.input-presets-workbench\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/);
 });
 
 test('low-height Drive and mobile import layouts keep footer actions outside scrolling panes', () => {
   const mobileImport = blockAfter(css.slice(css.indexOf('.import-preview-sheet {')), '@media (max-width: 900px)');
-  assert.match(mobileImport, /\.import-preview-sheet\[data-import-variant="photo"\]\s+\.import-preview-layout\s*\{[^}]*grid-template-rows:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(mobileImport, /\.import-preview-sheet\[data-import-variant="csv"\][\s\S]*?\.import-preview-layout\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(mobileImport, /\.import-preview-sheet\[data-import-variant\]\s+\.import-preview-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.doesNotMatch(mobileImport, /\.import-preview-layout\s*\{[^}]*grid-template-rows/);
+  assert.match(indexHtml, /id="import-preview-sheet"[^>]*>\s*<div class="dialog-scroll-content" tabindex="0"[^>]*>[\s\S]*?class="import-preview-layout"[\s\S]*?<\/aside>\s*<\/div>\s*<\/div>\s*<div class="inline-actions import-preview-actions">/);
+  assert.match(css, /\.import-preview-list-pane\s*\{[^}]*max-height:[^}]*overflow-y:\s*auto/);
   assert.match(css, /@media \(max-width:\s*900px\) and \(max-height:\s*600px\)[\s\S]*?\.drive-photo-import-workbench\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/);
   assert.match(css, /\.drive-photo-import-footer\s*\{[^}]*flex:\s*0 0 auto/);
   assert.match(css, /\.import-preview-actions\s*\{[^}]*flex:\s*0 0 auto/);

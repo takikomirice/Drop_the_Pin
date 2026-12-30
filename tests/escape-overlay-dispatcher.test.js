@@ -1,10 +1,10 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 const EDITOR_START = '<template data-dtp-audio-editor-boundary="start"></template>';
 const EDITOR_END = '<template data-dtp-audio-editor-boundary="end"></template>';
 const audioEditorConditionBlock = /<\?\s*if\s*\(editToken\)\s*\{\s*\?>\s*<template data-dtp-audio-editor-boundary="start"><\/template>[\s\S]*?<template data-dtp-audio-editor-boundary="end"><\/template>\s*<\?\s*\}\s*\?>/;
@@ -144,7 +144,6 @@ function createHarness() {
     },
     inputPresets: { loading: false, saving: false, editing: null, sortable: null },
     bulkMetadata: { ids: [], saving: false },
-    bulkRouteAdd: { pinIds: [] },
     bulkDeletePending: false,
     deleteMutationPending: false,
     shownPinId: null,
@@ -160,6 +159,7 @@ function createHarness() {
     multiPhotoImport: { preparing: false, registering: false, cancellingPreparation: false }
   };
   const context = {
+    releaseEditMedia() {},
     state,
     overlayOpenRecords: [],
     overlayBackgroundStateRecords: new Map(),
@@ -171,7 +171,7 @@ function createHarness() {
       'data-overlay', 'input-presets-overlay', 'location-choice-overlay', 'pin-detail-overlay',
       'photo-viewer-overlay',
       'pin-menu-overlay', 'edit-overlay', 'bulk-metadata-overlay',
-      'bulk-route-add-overlay', 'delete-overlay', 'route-edit-overlay', 'share-overlay',
+      'delete-overlay', 'route-edit-overlay', 'share-overlay',
       'share-qr-overlay', 'multi-photo-preparation-overlay', 'import-preview-overlay',
       'track-import-preview-overlay', 'dup-warning-overlay', 'route-name-overlay',
       'route-track-import-overlay'
@@ -182,7 +182,7 @@ function createHarness() {
       'photo-viewer-overlay',
       'pin-menu-overlay', 'delete-overlay', 'share-overlay',
       'share-qr-overlay', 'dup-warning-overlay', 'bulk-metadata-overlay',
-      'bulk-route-add-overlay', 'input-presets-overlay'
+      'input-presets-overlay'
     ],
     settingsSavePending: false,
     window: { matchMedia() { return { matches: false }; } },
@@ -274,7 +274,7 @@ function createHarness() {
     'discardSettingsDraft', 'closeSettingsModal', 'closeDataWorkbench',
     'clearUploadPhotoState', 'cancelUpload', 'rememberInputPresetEditorOpener',
     'cancelInputPresetEditor', 'closeInputPresetManager', 'closeBulkMetadataOverlay',
-    'closeBulkRouteAdd', 'closePinDetail', 'closePinMenu', 'cancelPinEditor',
+    'closePinDetail', 'closePinMenu', 'cancelPinEditor',
     'cancelDeleteConfirmation', 'closeRouteEditOverlay', 'closeShareQr',
     'advanceShareManagerSession', 'closeShareDialog', 'closeDuplicateWarning',
     'cancelLocationChoice', 'clearDuplicatePlacement', 'clearPlacement', 'cancelPlacement',
@@ -325,7 +325,6 @@ test('dispatcher inventory routes every overlay through its existing cleanup con
     'input-presets-overlay': 'closeInputPresetManager',
     'share-overlay': 'closeShareDialog',
     'share-qr-overlay': 'closeShareQr',
-    'bulk-route-add-overlay': 'closeBulkRouteAdd',
     'bulk-metadata-overlay': 'closeBulkMetadataOverlay',
     'photo-viewer-overlay': 'closePhotoViewer',
     'pin-detail-overlay': 'closePinDetail',
@@ -613,7 +612,6 @@ test('pin, bulk, and confirmation surfaces use cleanup state and close one at a 
     ['pin-detail-overlay', (h) => { h.state.shownPinId = 'pin-1'; }, (h) => h.state.shownPinId === null],
     ['pin-menu-overlay', (h) => { h.state.contextPinId = 'pin-1'; }, (h) => h.state.contextPinId === null],
     ['edit-overlay', (h) => { h.state.editingPinId = 'pin-1'; }, (h) => h.state.editingPinId === null],
-    ['bulk-route-add-overlay', (h) => { h.state.bulkRouteAdd.pinIds = ['pin-1']; }, (h) => h.state.bulkRouteAdd.pinIds.length === 0],
     ['bulk-metadata-overlay', (h) => { h.state.bulkMetadata.ids = ['a', 'b']; }, (h) => h.state.bulkMetadata.ids.length === 0],
     ['delete-overlay', (h) => { h.state.bulkDeletePending = true; }, (h) => h.state.bulkDeletePending === false]
   ];

@@ -5,7 +5,8 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
-const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 
 function functionSource(name) {
   const start = indexHtml.indexOf(`function ${name}(`);

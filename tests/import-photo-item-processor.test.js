@@ -9,14 +9,16 @@ const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 
 function extractImportModules() {
   const start = indexHtml.indexOf('const InputPresetApplyCore = (function(');
-  const end = indexHtml.indexOf('    const state = {', start);
+  const end = indexHtml.indexOf('    const ImportPinItemProcessor =', start);
+  assert.ok(end > start);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   return indexHtml.slice(start, end);
 }
 
-function loadProcessor() {
+function loadProcessor(language) {
   const context = {
+    DtpI18n: require('./import-i18n-harness')(language),
     console,
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935' }],
@@ -59,8 +61,8 @@ function item(overrides = {}) {
   };
 }
 
-function createHarness(overrides = {}) {
-  const processorApi = loadProcessor();
+function createHarness(overrides = {}, language = 'ja') {
+  const processorApi = loadProcessor(language);
   assert.ok(processorApi, 'Expected ImportPhotoItemProcessor');
   const audit = { resize: [], gas: [], token: [], saved: [] };
   const processor = processorApi.create({
@@ -219,6 +221,29 @@ test('missing uploadFile rejects with a coded error before resize or GAS', async
   assert.equal(audit.gas.length, 0);
 });
 
+test('Drive recovery errors keep safe localized instructions separate from session expiry', async () => {
+  for (const lang of ['ja', 'en']) {
+    for (const [errorCode, id, pattern] of [
+      ['IDEMPOTENCY_PAYLOAD_CONFLICT', 'import.save.photoConflict', lang === 'ja' ? /同じ写真.*保存後/ : /same photo.*after saving/i],
+      ['DRIVE_PHOTO_RECOVERY_REQUIRED', 'import.save.photoRecovery', lang === 'ja' ? /保存履歴/ : /save history/i]
+    ]) {
+      const { processor } = createHarness({
+        callGAS: async () => ({ ok: false, errorCode, retryable: false, error: 'PRIVATE_RESPONSE' })
+      }, lang);
+      const photo = item();
+      photo.runtime.sourceDriveFileId = 'fixture_source_12345';
+      await assert.rejects(processor.processItem(photo, { jobId: 'job', itemId: 'item', attempt: 1 }), error => {
+        assert.equal(error.code, errorCode);
+        assert.equal(error.messageId, id);
+        assert.equal(error.retryable, false);
+        assert.match(error.message, pattern);
+        assert.doesNotMatch(error.message, /PRIVATE_RESPONSE/);
+        return true;
+      });
+    }
+  }
+});
+
 test('server failure rejects with errorCode and retryable metadata', async () => {
   const { processor } = createHarness({
     callGAS: () => Promise.resolve({
@@ -298,21 +323,46 @@ test('hostile successful response getters cannot expose provider details', async
   }
 });
 
-test('missing receipt setup uses safe actionable guidance without exposing sheet details', async () => {
-  const { processor } = createHarness({
-    callGAS: () => Promise.resolve({
-      ok: false,
-      error: 'import_receipts internal row details',
-      errorCode: 'IMPORT_RECEIPT_SHEET_MISSING',
-      retryable: false
-    })
-  });
-  await assert.rejects(
-    processor.processItem(item(), { jobId: 'job', itemId: 'item', attempt: 1 }),
-    (error) => error.code === 'IMPORT_RECEIPT_SHEET_MISSING'
-      && error.message === '初期設定が必要です。スプレッドシートの設定メニューから初期設定を実行してください。'
-      && error.message.includes('internal') === false
-  );
+test('photo import separates lost history from first setup without exposing sheet details', async () => {
+  for (const errorCode of ['IMPORT_RECEIPT_SHEET_MISSING', 'IMPORT_RECEIPT_CORRUPTED']) {
+    const { processor } = createHarness({
+      callGAS: async () => ({ ok: false, error: 'internal row details', errorCode, retryable: false })
+    });
+    await assert.rejects(
+      processor.processItem(item(), { jobId: 'job', itemId: 'item', attempt: 1 }),
+      (error) => error.code === errorCode && !error.retryable
+        && /入力内容を控え.*管理者.*復元/.test(error.message)
+        && /元々.*のみ.*初期設定/.test(error.message)
+        && !error.message.includes('internal')
+    );
+  }
+});
+
+test('a failed archive after linkage identifies the saved work and retries only the original photo', async () => {
+  for (const [errorCode, messageId, en, ja] of [
+    ['DRIVE_SOURCE_MOVE_FAILED', 'import.save.move', /pin was saved.*permissions/, /ピンは登録しました.*移動権限/],
+    ['DRIVE_SOURCE_MOVE_VERIFY_FAILED', 'import.save.moveUnknown', /pin was saved.*verified/, /ピンは登録しました.*確認できません/],
+    ['PIN_PHOTO_ATTACH_SOURCE_MOVE_FAILED', 'import.save.attachMove', /photo was attached/, /写真は追加しました/]
+  ]) {
+    for (const language of ['en', 'ja']) {
+      const { processor } = createHarness({
+        callGAS: async () => ({ ok: false, error: 'private path', errorCode, retryable: true })
+      }, language);
+      await assert.rejects(
+        processor.processItem(item(), { jobId: 'job', itemId: 'item', attempt: 1 }),
+        error => {
+          assert.equal(error.code, errorCode);
+          assert.equal(error.retryable, true);
+          assert.equal(error.messageId, messageId);
+          assert.match(error.message, language === 'ja' ? ja : en);
+          assert.match(error.message, /original\/photos/);
+          assert.match(error.message, language === 'ja' ? /再試行/ : /retry/i);
+          assert.doesNotMatch(error.message, /private path/);
+          return true;
+        }
+      );
+    }
+  }
 });
 
 test('Drive management and map row failures use distinct safe actionable messages', async () => {
@@ -326,8 +376,6 @@ test('Drive management and map row failures use distinct safe actionable message
     ['DRIVE_MANAGED_COPY_FINALIZE_FAILED', '管理用の写真コピーを確定できませんでした。再試行してください。', true],
     ['DRIVE_ORIGINAL_FOLDER_CREATE_FAILED', 'originalフォルダを作成できませんでした。Driveの作成権限を確認してください。', true],
     ['DRIVE_ORIGINAL_FOLDER_AMBIGUOUS', 'originalフォルダが複数あります。1つに整理してから再試行してください。', false],
-    ['DRIVE_SOURCE_MOVE_FAILED', '元写真をoriginalフォルダへ移動できませんでした。ピンは登録していません。Driveの移動権限を確認してください。', true],
-    ['DRIVE_SOURCE_MOVE_VERIFY_FAILED', '元写真の移動結果を確認できませんでした。ピンは登録していません。Driveを確認して再試行してください。', true],
     ['IMPORT_MAP_ROW_FAILED_AFTER_SOURCE_MOVE', '元写真の整理は完了しましたが、ピン情報を保存できませんでした。再試行してください。', true],
     ['IMPORT_MAP_ROW_FAILED', 'ピン情報を登録できませんでした。再試行してください。', true]
   ];
@@ -416,7 +464,8 @@ test('onSaved synchronous and async failures never turn a server success into fa
 
 test('processor source stays independent from queue, flow, preview, DOM, and direct GAS globals', () => {
   const start = indexHtml.indexOf('const ImportPhotoItemProcessor = (function() {');
-  const end = indexHtml.indexOf('    const state = {', start);
+  const end = indexHtml.indexOf('    const ImportPinItemProcessor =', start);
+  assert.ok(end > start);
   assert.notEqual(start, -1);
   const source = indexHtml.slice(start, end);
   assert.doesNotMatch(source, /ImportQueueRunner|ImportFlowController|ImportPreviewUI|document\.|google\.script/);

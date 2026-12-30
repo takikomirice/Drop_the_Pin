@@ -73,6 +73,7 @@ function loadBuilder(preparePhoto) {
   const start = indexHtml.indexOf('const InputPresetApplyCore = (function(');
   const end = indexHtml.indexOf('    const state = {', start);
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     console, Number, Object, Array, String, Error, Set, Promise, Date, Math,
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935' }],
@@ -99,7 +100,7 @@ function loadBuilder(preparePhoto) {
 
 function loadDefaultPhotoPreparer(stubs) {
   const start = indexHtml.indexOf('async function prepareMultiPhotoFile(');
-  const end = indexHtml.indexOf('    function locationMessageForMetadataStatus(', start);
+  const end = indexHtml.indexOf('    function readExifGps(', start);
   const context = { console, File: BrowserFile, ExifReader: {}, HeicTo() {}, ...stubs };
   vm.createContext(context);
   vm.runInContext(`${indexHtml.slice(start, end)}\nglobalThis.__prepare = prepareMultiPhotoFile;`, context);
@@ -240,7 +241,7 @@ test('production wiring reuses existing Preview track match processor and save r
   assert.match(workflow, /createTrackMatch/);
   assert.match(workflow, /processorApi\.create/);
   assert.match(workflow, /flowApi\.create/);
-  assert.match(workflow, /title: '複数写真を確認'/);
+  assert.match(workflow, /get title\(\) \{ return DtpI18n\.t\(attachingExistingPin \? 'import\.photo\.attach' : 'import\.photo\.review'\)/);
   assert.match(indexHtml, /onFilesReady:[\s\S]*startPhotoImportFromFiles/);
   assert.match(indexHtml, /saveImportPhotoItem/);
   assert.equal(indexHtml.includes('saveDrivePhotoImportItem'), false);
@@ -309,6 +310,7 @@ test('real Drive UI handoff resolves the root before Workflow and Builder comple
   });
   const documentApi = createDocument();
   const startContext = {
+    state: {}, canManageMap: () => true, canChangeSettings: () => true,
     ImportJobCore: { MAX_ITEMS: 20 },
     driveSourceState,
     document: documentApi,
@@ -595,17 +597,20 @@ test('edit startup bootstraps the media hierarchy after pins render without bloc
   const calls = [];
   const banner = { hidden: true, textContent: '' };
   const context = {
-    canEdit: () => false,
+    DtpI18n: require('./import-i18n-harness')('ja'),
+    canChangeSettings: () => false,
     withEditToken: (payload) => ({ ...payload, __editToken: 'edit-only' }),
     withGAS: async (method, payload) => {
       calls.push([method, payload]);
-      return { ok: false, error: 'Driveを準備できませんでした' };
+      return { ok: false, error: 'PRIVATE_LEGACY_ERROR' };
     },
     document: { getElementById: () => banner },
     console: { error() {} }
   };
   vm.createContext(context);
-  vm.runInContext(`${sourceFunction(indexHtml, 'setMediaDriveBootstrapBanner')}
+  vm.runInContext(`let mediaDriveBootstrapRequest = 0;
+    ${sourceFunction(indexHtml, 'setMediaDriveBootstrapBanner')}
+    ${sourceFunction(indexHtml, 'mediaDriveBootstrapErrorId')}
     async ${sourceFunction(indexHtml, 'bootstrapMediaDriveStructure')}
     globalThis.__bootstrap = bootstrapMediaDriveStructure;`, context);
 
@@ -613,9 +618,10 @@ test('edit startup bootstraps the media hierarchy after pins render without bloc
   assert.deepEqual(calls, []);
   assert.equal(banner.hidden, true);
 
-  context.canEdit = () => true;
+  context.canChangeSettings = () => true;
   await context.__bootstrap();
   assert.deepEqual(calls, [['ensureMediaDriveStructure', { __editToken: 'edit-only' }]]);
   assert.equal(banner.hidden, false);
-  assert.equal(banner.textContent, 'Driveを準備できませんでした');
+  assert.equal(banner.textContent, 'Driveメディアの保存先を準備できませんでした。');
+  assert.doesNotMatch(banner.textContent, /PRIVATE/);
 });

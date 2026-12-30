@@ -18,7 +18,7 @@ function loadCore() {
       { id: 'default' }, { id: 'photo' }, { id: 'food' }, { id: 'hotel' },
       { id: 'nature' }, { id: 'shop' }, { id: 'transit' }, { id: 'warning' }
     ];
-    const PIN_STATUSES = ['未対応', '対応中', '完了', '保留'];
+    const PIN_STATUSES = ['pending', 'in_progress', 'done', 'on_hold'];
     ${indexHtml.slice(start, end)}
     globalThis.__core = InputPresetApplyCore;
   `, context);
@@ -37,7 +37,7 @@ function current(overrides = {}) {
     tags: ['既存'],
     color: '#e53935',
     icon: 'default',
-    status: '未対応',
+    status: 'pending',
     runtime: { previewUrl: 'blob:keep' },
     ...overrides
   };
@@ -68,7 +68,7 @@ test('apply is immutable and changes only tags, color, icon, and status', () => 
     tagsMode: 'set', tags: ['旅行', '写真'],
     colorMode: 'set', color: '#2196f3',
     iconMode: 'set', icon: 'photo',
-    statusMode: 'set', status: '対応中'
+    statusMode: 'set', status: 'in_progress'
   }));
 
   assert.notEqual(result, source);
@@ -78,7 +78,7 @@ test('apply is immutable and changes only tags, color, icon, and status', () => 
     tags: ['旅行', '写真'],
     color: '#2196f3',
     icon: 'photo',
-    status: '対応中'
+    status: 'in_progress'
   });
   assert.deepEqual(plain(source), before);
   assert.equal(result.runtime, source.runtime);
@@ -90,7 +90,7 @@ test('keep, set, and clear modes compose sequentially from current values', () =
     tagsMode: 'set', tags: ['B'], colorMode: 'set', color: '#009688'
   }));
   const second = core.apply(first, preset({
-    tagsMode: 'clear', statusMode: 'set', status: '完了'
+    tagsMode: 'clear', statusMode: 'set', status: 'done'
   }));
   const third = core.apply(second, preset({ statusMode: 'clear' }));
 
@@ -98,7 +98,7 @@ test('keep, set, and clear modes compose sequentially from current values', () =
   assert.equal(first.status, '');
   assert.deepEqual(plain(second.tags), []);
   assert.equal(second.color, '#009688');
-  assert.equal(second.status, '完了');
+  assert.equal(second.status, 'done');
   assert.equal(third.status, '');
 });
 

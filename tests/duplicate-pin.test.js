@@ -25,6 +25,12 @@ function createSheet(rows) {
     getLastColumn() {
       return this.rows.reduce((max, row) => Math.max(max, row.length), 0);
     },
+    getRange(row, column, height, width) {
+      return {
+        getValues: () => this.rows.slice(row - 1, row - 1 + height).map(r => r.slice(column - 1, column - 1 + width)),
+        getFormulas: () => Array.from({ length: height }, () => Array(width).fill(''))
+      };
+    },
     getDataRange() {
       return {
         getValues: () => this.rows.map((row) => row.slice())
@@ -38,6 +44,7 @@ function createSheet(rows) {
 
 function loadApi(mapRows, routePinRows = [ROUTE_PINS_HEADERS]) {
   const sheets = {
+    config: require('./legacy-access-fixture').legacyConfig(),
     map_info: createSheet(mapRows),
     route_pins: createSheet(routePinRows)
   };
@@ -48,11 +55,13 @@ function loadApi(mapRows, routePinRows = [ROUTE_PINS_HEADERS]) {
       getUuid: () => 'new-pin-id',
       formatDate: () => '2026/04/29 12:34:56'
     },
+    LockService: require('./legacy-access-fixture').mutationLocks(),
     CacheService: {
       getScriptCache: () => ({
         get: (key) => (key === `EDIT_TOKEN_${TEST_EDIT_TOKEN}` ? '1' : null)
       })
     },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => ({
         getSheetByName: (name) => sheets[name] || null,
@@ -114,7 +123,8 @@ test('duplicatePin creates an unplaced photo-less pin without route membership',
 
   assert.equal(result.ok, true);
   assert.equal(result.pin.id, 'new-pin-id');
-  assert.equal(result.pin.title, '元のピン（コピー）');
+  assert.deepEqual(sameRealm(result.pin.permissions), { canEdit: true, canDelete: true, canDuplicate: true });
+  assert.equal(result.pin.title, '元のピン (copy)');
   assert.equal(result.pin.description, '説明');
   assert.equal(result.pin.lat, null);
   assert.equal(result.pin.lng, null);
@@ -125,12 +135,14 @@ test('duplicatePin creates an unplaced photo-less pin without route membership',
   assert.equal(Object.hasOwn(result.pin, 'audioId'), false);
   assert.deepEqual(sameRealm(result.pin.links), ['https://example.com/a', 'https://example.com/b']);
   assert.deepEqual(sameRealm(result.pin.tags), ['alpha', 'beta']);
-  assert.equal(result.pin.status, '対応中');
+  assert.equal(result.pin.status, 'in_progress');
+  assert.equal(sheets.map_info.rows[2][10], 'in_progress');
   assert.equal(result.pin.color, '#43a047');
   assert.equal(result.pin.icon, 'food');
   assert.equal(result.pin.eventAt, '2026-04-29T12:30');
   assert.equal(result.pin.timestamp, '2026/04/29 12:34:56');
-  assert.equal(result.pin.updatedAt, '2026/04/29 12:34:56');
+  assert.match(result.pin.updatedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  assert.equal(result.pin.updatedAt, sheets.map_info.rows[2][13]);
   assert.deepEqual(sheets.route_pins.rows, routeRows);
 
   const appended = sheets.map_info.rows[2];
@@ -182,11 +194,11 @@ test('duplicatePin uses untitled copy label and keeps title under input limit', 
 
   let result = loaded.api.duplicatePin(withEditToken({ sourcePinId: 'source-pin-id', mode: 'unplaced' }));
   assert.equal(result.ok, true);
-  assert.equal(result.pin.title, '無題（コピー）');
+  assert.equal(result.pin.title, 'Untitled (copy)');
 
   loaded = loadApi([MAP_INFO_HEADERS, sourceRow({ title: longTitle })]);
   result = loaded.api.duplicatePin(withEditToken({ sourcePinId: 'source-pin-id', mode: 'unplaced' }));
   assert.equal(result.ok, true);
-  assert.equal(result.pin.title.endsWith('（コピー）'), true);
+  assert.equal(result.pin.title.endsWith(' (copy)'), true);
   assert.equal(result.pin.title.length <= 80, true);
 });

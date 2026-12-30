@@ -22,7 +22,9 @@ function loadModule() {
   const end = indexHtml.indexOf('\n    const state = {', start);
   assert.notEqual(start, -1, 'Expected GeoJsonInterchangeUI');
   assert.notEqual(end, -1, 'Expected state after GeoJsonInterchangeUI');
-  const context = { Date, Promise, Blob };
+  const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'), Date, Promise, Blob
+  };
   vm.createContext(context);
   vm.runInContext(
     `${indexHtml.slice(start, end)}\nglobalThis.__geoJsonUi = GeoJsonInterchangeUI;`,

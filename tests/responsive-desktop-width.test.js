@@ -5,7 +5,8 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 
 function blockAfter(source, marker) {
   const markerIndex = source.indexOf(marker);
@@ -23,7 +24,7 @@ function blockAfter(source, marker) {
 
 function parseDockClamp(source) {
   const match = source.match(
-    /--app-dock-width:\s*clamp\(\s*(\d+)px,\s*([\d.]+)vw,\s*(\d+)px\s*\)/
+    /--rail:\s*clamp\(\s*(\d+)px,\s*([\d.]+)vw,\s*(\d+)px\s*\)/
   );
   assert.ok(match, 'desktop dock width must use a pixel/vw/pixel clamp');
   return {
@@ -35,73 +36,35 @@ function parseDockClamp(source) {
 
 const clamp = (low, preferred, high) => Math.min(high, Math.max(low, preferred));
 
-test('desktop dock width is fluid while leaving more room for the map', () => {
-  const rootBlock = blockAfter(css, ':root');
-  const dock = parseDockClamp(rootBlock);
-
-  assert.equal(dock.minimum, 340);
-  assert.ok(dock.fluid >= 26 && dock.fluid <= 27);
-  assert.equal(dock.maximum, 360);
-
-  assert.match(blockAfter(css, '#side-panel'), /width:\s*min\(var\(--app-dock-width\),\s*100%\)/);
-  assert.match(blockAfter(css, '#panel-toggle'), /right:\s*var\(--app-dock-width\)/);
-
-  const desktop = blockAfter(css, '@media (min-width: 900px)');
-  assert.match(desktop, /#map[\s\S]*?right:\s*var\(--app-dock-width\)/);
+test('desktop dock follows the glass rail and keeps the map full bleed', () => {
+  const dock = parseDockClamp(css);
+  assert.deepEqual(dock, { minimum:338, fluid:27, maximum:396 });
+  assert.match(blockAfter(css, ':is(#side-panel,#shared-side-panel)'), /width:\s*var\(--rail\)/);
+  assert.match(blockAfter(css, ':is(#panel-toggle,#shared-panel-toggle)'), /left:\s*calc\(var\(--rail\) \+ 28px\)/);
+  assert.match(blockAfter(css, ':root body :is(#map,#shared-map)'), /right:\s*0/);
 });
 
-test('1024 through 1280 preserve map, search, toggle, and dock operating space', () => {
-  const rootBlock = blockAfter(css, ':root');
-  const dock = parseDockClamp(rootBlock);
-  const searchLeft = Number(rootBlock.match(/--sp-6:\s*(\d+)px/)[1]);
-  const searchMaximum = Number(
-    blockAfter(css, '#map-search-bar').match(/width:\s*min\((\d+)px/)[1]
-  );
-  const toggleWidth = 36;
-  const minimumGap = Number(rootBlock.match(/--sp-3:\s*(\d+)px/)[1]);
-
-  [1024, 1100, 1200, 1280].forEach((viewportWidth) => {
-    const dockWidth = clamp(
-      dock.minimum,
-      viewportWidth * dock.fluid / 100,
-      dock.maximum
-    );
-    const mapWidth = viewportWidth - dockWidth;
-    const searchWidth = Math.min(searchMaximum, viewportWidth - (searchLeft * 2));
-    const searchRight = searchLeft + searchWidth;
-    const toggleLeft = viewportWidth - dockWidth - toggleWidth;
-
-    assert.ok(dockWidth >= 340 && dockWidth <= 360, `${viewportWidth}px dock must stay bounded`);
-    assert.ok(mapWidth >= 684, `${viewportWidth}px map must retain its effective width`);
-    assert.ok(
-      searchRight <= toggleLeft - minimumGap,
-      `${viewportWidth}px search and toggle must keep an operating gap`
-    );
-    assert.ok(toggleLeft + toggleWidth <= viewportWidth - dockWidth, 'toggle must meet the dock edge');
-  });
+test('search stays inside the rail and leaves the dock toggle and display actions reachable', () => {
+  const dock = parseDockClamp(css);
+  const search = blockAfter(css, ':is(#map-search-bar,#shared-map-search-bar)');
+  assert.match(search, /width:\s*calc\(var\(--rail\) - 28px\)/);
+  assert.match(search, /left:\s*34px/);
+  for (const width of [761, 900, 1023, 1024, 1100, 1200, 1280, 1440]) {
+    const rail = clamp(dock.minimum, width * dock.fluid / 100, dock.maximum);
+    const toggleLeft = rail + 28;
+    assert.ok(34 + rail - 28 <= toggleLeft - 12);
+    assert.ok(toggleLeft + 44 <= width - 78 - 192);
+    if (width >= 1024) assert.ok(width - rail >= 684);
+  }
 });
 
-test('compact and desktop dock widths stay continuous at 1023 and 1024 pixels', () => {
-  const rootBlock = blockAfter(css, ':root');
-  const dock = parseDockClamp(rootBlock);
-  const compact = blockAfter(css, '@media (min-width: 641px) and (max-width: 1023px)');
-  const compactRoot = blockAfter(compact, ':root');
-  const compactMatch = compactRoot.match(
-    /--app-effective-dock-width:\s*clamp\(\s*(\d+)px,\s*([\d.]+)vw,\s*var\(--app-dock-width\)\s*\)/
-  );
-  assert.ok(compactMatch, 'compact dock maximum must follow the desktop dock token');
-
-  const desktopAt = (width) => clamp(dock.minimum, width * dock.fluid / 100, dock.maximum);
-  const compactAt1023 = clamp(
-    Number(compactMatch[1]),
-    1023 * Number(compactMatch[2]) / 100,
-    desktopAt(1023)
-  );
-  const desktopAt1024 = desktopAt(1024);
-
-  assert.ok(Math.abs(compactAt1023 - desktopAt1024) <= 2);
-  assert.ok(Math.abs(desktopAt(1366) - 360) <= 1, '1366px must use the slimmer dock maximum');
-  assert.ok(Math.abs(desktopAt(1440) - 360) <= 1, 'wide desktop must retain the slimmer maximum');
+test('the same rail keeps a continuous width across compact and desktop layouts', () => {
+  const dock = parseDockClamp(css);
+  const desktopAt = width => clamp(dock.minimum, width * dock.fluid / 100, dock.maximum);
+  assert.ok(Math.abs(desktopAt(1023) - desktopAt(1024)) <= 2);
+  assert.ok(Math.abs(desktopAt(1366) - 369) <= 1);
+  assert.ok(Math.abs(desktopAt(1440) - 389) <= 1);
+  assert.equal(desktopAt(1920), 396);
 });
 
 test('responsive width work leaves mobile and JavaScript thresholds intact', () => {

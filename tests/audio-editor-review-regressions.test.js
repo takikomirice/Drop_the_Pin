@@ -151,13 +151,16 @@ function createLifecycleHarness() {
       if (!documentListeners.has(type)) documentListeners.set(type, []);
       documentListeners.get(type).push(handler);
     },
+    removeEventListener(type, handler) {
+      documentListeners.set(type, (documentListeners.get(type) || []).filter(item => item !== handler));
+    },
     dispatchEvent(event) {
       (documentListeners.get(event.type) || []).slice().forEach((handler) => handler(event));
     }
   };
   let rejectFirstLoad;
   const firstLoad = new Promise((_resolve, reject) => { rejectFirstLoad = reject; });
-  const context = {
+  const context = { DtpI18n: require('./shared-i18n-harness')('edit'),
     console,
     document: documentApi,
     URL,
@@ -256,7 +259,7 @@ function createEncodeHarness() {
     close() {}
   }
   class Mp3OutputFormat {}
-  const context = {
+  const context = { DtpI18n: require('./shared-i18n-harness')('edit'),
     console,
     Blob,
     URL: {
@@ -309,7 +312,7 @@ test('editor fragment is a bounded sheet overlay managed by the shared lifecycle
 
   assert.match(functionSource(editorHtml, 'init'), /openOverlay\(['"]audio-editor-overlay['"]\)/);
   assert.match(functionSource(editorHtml, 'destroy'), /closeOverlay\(['"]audio-editor-overlay['"]\)/);
-  assert.match(functionSource(editorHtml, 'bindInteractions'), /elements\.cancel[^\n]*destroy/);
+  assert.match(functionSource(editorHtml, 'bindInteractions'), /function requestClose\(\)[\s\S]*dismissOverlayById\('audio-editor-overlay'\)[\s\S]*else destroy\(\)[\s\S]*elements\.cancel[^\n]*requestClose/);
   assert.match(functionSource(indexHtml, 'dismissOverlayById'), /audio-editor-overlay[\s\S]*HemisphereAudioEditor\.destroy\(\)/);
   assert.match(indexHtml, /MAIN_DISMISSIBLE_OVERLAY_IDS[\s\S]{0,500}['"]audio-editor-overlay['"]/);
   assert.match(indexHtml, /BACKDROP_DISMISS_OVERLAY_IDS[\s\S]{0,500}['"]audio-editor-overlay['"]/);
@@ -388,6 +391,7 @@ test('audio overlay owns pin copy duplicate and paste shortcuts without changing
     selectedPinIds: new Set()
   };
   const context = {
+    DtpI18n: require('./shared-i18n-harness')('edit', 'ja'),
     state,
     Set,
     document: {
@@ -431,6 +435,7 @@ test('audio overlay owns pin copy duplicate and paste shortcuts without changing
   state.copiedPinSourceId = null;
   assert.equal(shortcut('c', control).preventCount, 1);
   assert.equal(state.copiedPinSourceId, 'pin-1');
+  assert.deepEqual(audit.hints, ['Pin 1をコピーしました。Ctrl+Vで貼り付けできます']);
   assert.equal(shortcut('d', waveform).preventCount, 1);
   assert.equal(shortcut('v', control, { shiftKey: true }).preventCount, 1);
   assert.equal(audit.duplicates.length, 2, 'closed editor preserves duplicate and paste behavior');

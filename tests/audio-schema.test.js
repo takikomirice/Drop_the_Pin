@@ -11,6 +11,7 @@ vm.runInNewContext(`${codeJs}
 globalThis.__audioSchemaApi = {
   PinData,
   MAP_INFO_HEADERS,
+  LEGACY_MAP_INFO_HEADERS: typeof LEGACY_MAP_INFO_HEADERS === 'undefined' ? null : LEGACY_MAP_INFO_HEADERS,
   IMPORT_RECEIPT_HEADERS,
   toClientPin_: typeof toClientPin_ === 'function' ? toClientPin_ : null,
   toSharedPin_,
@@ -39,8 +40,12 @@ function pinRow(audioId) {
   ];
 }
 
-test('map_info appends only the audio ID header', () => {
-  assert.deepEqual(plain(api.MAP_INFO_HEADERS), LEGACY_MAP_INFO_HEADERS.concat(['音声ID']));
+test('map_info keeps the audio ID at P for English and legacy headers', () => {
+  assert.deepEqual(plain(api.MAP_INFO_HEADERS), [
+    'timestamp', 'title', 'description', 'latitude', 'longitude', 'pinColor', 'fileId', 'imageUrl',
+    'id', 'referenceUrls', 'status', 'tags', 'eventAt', 'updatedAt', 'icon', 'audioId'
+  ]);
+  assert.deepEqual(plain(api.LEGACY_MAP_INFO_HEADERS), LEGACY_MAP_INFO_HEADERS.concat(['音声ID']));
 });
 
 test('server pins retain audioId while client pins expose only hasAudio', () => {

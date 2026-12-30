@@ -92,7 +92,6 @@ vm.runInNewContext([
   functionSource('relativeLuminance'),
   functionSource('contrastRatio'),
   functionSource('getReadableTextColor'),
-  functionSource('getSharedContrastForeground'),
   functionSource('normalizeSharedIcon'),
   functionSource('sharedPinIconGlyph'),
   functionSource('createPinMarkerSvg'),
@@ -114,13 +113,19 @@ const contrastFixtures = Array.from(new Set([
 
 test('shared badge foreground makes the same best black-or-white contrast choice as index', () => {
   for (const fill of contrastFixtures) {
-    const foreground = context.getSharedContrastForeground(fill);
+    const foreground = context.getReadableTextColor(fill);
+    const badge = context.createRouteNumberBadge(1, '', fill);
+    assert.ok(badge.includes('--route-badge-foreground: ' + foreground));
     const opposite = foreground.toLowerCase() === '#000000' ? '#ffffff' : '#000000';
     assert.ok(
       contrast(foreground, fill) >= contrast(opposite, fill),
       `${foreground} is not the best foreground for ${fill}`
     );
   }
+});
+
+test('shared badge uses the common contrast helper without a second interface', () => {
+  assert.equal(sharedHtml.includes('function getSharedContrastForeground('), false);
 });
 
 test('every normal shared marker preserves the canonical white category glyph', () => {
@@ -136,7 +141,7 @@ test('every normal shared marker preserves the canonical white category glyph', 
 
 test('numbered shared markers use a shoulder badge for one two and three digit labels', () => {
   for (const fill of ['#ffeb3b', '#e53935', '#0d2a5b']) {
-    const expected = context.getSharedContrastForeground(fill);
+    const expected = context.getReadableTextColor(fill);
     for (const number of [7, 42, 123]) {
       const marker = context.createSharedNumberedPinIcon('#e53935', number, false, false, 'warning', fill).html;
       assert.match(marker, new RegExp(`--route-badge-foreground: ${expected}`, 'i'));

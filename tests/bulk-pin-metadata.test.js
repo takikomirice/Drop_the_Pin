@@ -26,8 +26,10 @@ function createHarness(dataRows) {
   const audit = { reads: [], writes: [], lockCalls: 0, releases: 0 };
   const sheet = {
     getLastRow() { return rows.length; },
+    getLastColumn() { return HEADERS.length; },
     getRange(row, column, numRows = 1, numColumns = 1) {
       return {
+        getFormulas: () => Array.from({ length: numRows }, () => Array(numColumns).fill('')),
         getValues() {
           audit.reads.push({ row, column, numRows, numColumns });
           return Array.from({ length: numRows }, (_, rowOffset) =>
@@ -63,14 +65,16 @@ function createHarness(dataRows) {
       releaseLock() { assert.equal(held, true); held = false; audit.releases += 1; }
     })
   };
+  global.PropertiesService = { getScriptProperties: () => ({ getProperty: () => null }) };
   global.SpreadsheetApp = {
-    getActiveSpreadsheet: () => ({ getSheetByName: (name) => name === 'map_info' ? sheet : null })
+    getActiveSpreadsheet: () => ({ getSheetByName: (name) => name === 'config' ? require('./legacy-access-fixture').legacyConfig() : name === 'map_info' ? sheet : null })
   };
   return { rows, audit };
 }
 
 function payload(data) {
-  return { ...data, __editToken: EDIT_TOKEN };
+  const versions = Array.from(new Set(data.ids.map(String)), id => ({ id, expectedUpdatedAt: `updated-${id}` }));
+  return { versions, ...data, __editToken: EDIT_TOKEN };
 }
 
 function plain(value) {
@@ -81,7 +85,7 @@ test('bulkUpdatePinMetadata requires an edit token before Spreadsheet access', (
   const harness = createHarness([pinRow('pin-a')]);
   assert.throws(
     () => api.bulkUpdatePinMetadata({ ids: ['pin-a'], tagMode: 'replace', tags: [] }),
-    /編集権限/
+    /EDIT_ACCESS_DENIED/
   );
   assert.equal(harness.audit.lockCalls, 0);
   assert.equal(harness.audit.reads.length, 0);
@@ -105,7 +109,10 @@ test('bulkUpdatePinMetadata deduplicates string IDs and adds tags in existing or
   ]);
   assert.equal(harness.rows[1][11], 'alpha|Beta|Gamma');
   assert.equal(harness.rows[2][11], 'other|beta|Gamma');
-  assert.deepEqual(harness.audit.reads, [{ row: 1, column: 1, numRows: 3, numColumns: 16 }]);
+  assert.deepEqual(harness.audit.reads, [
+    { row: 1, column: 1, numRows: 1, numColumns: 16 },
+    { row: 1, column: 1, numRows: 3, numColumns: 16 }
+  ]);
 });
 
 test('bulkUpdatePinMetadata removes only requested tags and permits empty replace', () => {
@@ -178,7 +185,7 @@ test('bulkUpdatePinMetadata rejects invalid icons and missing IDs atomically', (
     ids: ['pin-a', 'missing'], tagMode: 'replace', tags: ['next'], icon: 'photo'
   })));
   assert.equal(result.ok, false);
-  assert.deepEqual(result.missingIds, ['missing']);
+  assert.match(result.error, /reload/i);
   assert.equal(harness.rows[1][11], 'alpha');
   assert.equal(harness.rows[1][14], 'default');
   assert.equal(harness.audit.writes.length, 0);
@@ -191,6 +198,7 @@ test('bulkUpdatePinMetadata changes timestamps only for changed rows and returns
     pinRow('pin-c', { tags: 'gamma', icon: 'photo', status: '完了', updatedAt: 'old-c' })
   ]);
   const result = plain(api.bulkUpdatePinMetadata(payload({
+    versions: ['a', 'b', 'c'].map(key => ({ id: `pin-${key}`, expectedUpdatedAt: `old-${key}` })),
     ids: ['pin-a', 'pin-b', 'pin-c'], tagMode: 'none', icon: 'photo', status: '完了'
   })));
 
@@ -200,7 +208,9 @@ test('bulkUpdatePinMetadata changes timestamps only for changed rows and returns
   assert.notEqual(harness.rows[2][13], 'old-b');
   assert.equal(harness.rows[3][13], 'old-c');
   assert.equal(harness.rows[2][14], 'photo');
-  assert.equal(harness.rows[2][10], '完了');
+  assert.equal(harness.rows[2][10], 'done');
+  assert.equal(harness.rows[1][10], '完了');
+  assert.equal(harness.rows[3][10], '完了');
   assert.deepEqual(result.updates.map((update) => ({
     id: update.id,
     tags: update.tags,
@@ -208,9 +218,9 @@ test('bulkUpdatePinMetadata changes timestamps only for changed rows and returns
     status: update.status,
     updatedAt: update.updatedAt
   })), [
-    { id: 'pin-a', tags: ['alpha'], icon: 'photo', status: '完了', updatedAt: 'old-a' },
-    { id: 'pin-b', tags: ['beta'], icon: 'photo', status: '完了', updatedAt: harness.rows[2][13] },
-    { id: 'pin-c', tags: ['gamma'], icon: 'photo', status: '完了', updatedAt: 'old-c' }
+    { id: 'pin-a', tags: ['alpha'], icon: 'photo', status: 'done', updatedAt: 'old-a' },
+    { id: 'pin-b', tags: ['beta'], icon: 'photo', status: 'done', updatedAt: harness.rows[2][13] },
+    { id: 'pin-c', tags: ['gamma'], icon: 'photo', status: 'done', updatedAt: 'old-c' }
   ]);
   assert.equal(harness.audit.writes.some((write) => write.method === 'setValue'), false);
   assert.equal(harness.audit.writes.every((write) => write.method === 'setValues' && write.numColumns === 1), true);

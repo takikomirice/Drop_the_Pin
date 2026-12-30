@@ -27,15 +27,15 @@ function extractMarkedBlock(source, startMarker, endMarker) {
   return source.slice(startIndex, endIndex + endMarker.length);
 }
 
-test('the Apps Script project has exactly the two root HTML files', () => {
+test('the Apps Script project has exactly the three root HTML files', () => {
   const htmlFiles = fs.readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isFile() && path.extname(entry.name).toLowerCase() === '.html')
     .map((entry) => entry.name)
     .sort();
-  assert.deepEqual(htmlFiles, ['index.html', 'shared.html']);
+  assert.deepEqual(htmlFiles, ['index.html', 'shared.html', 'style.html']);
 });
 
-test('the Apps Script project has exactly one deployable root JavaScript file', () => {
+test('deployable root JavaScript is limited to Code.js and the optional Japanese pack', () => {
   const claspIgnoredPaths = new Set(
     fs.readFileSync(path.join(root, '.claspignore'), 'utf8')
       .split(/\r?\n/)
@@ -47,7 +47,9 @@ test('the Apps Script project has exactly one deployable root JavaScript file', 
     .filter((entry) => !claspIgnoredPaths.has(entry.name))
     .map((entry) => entry.name)
     .sort();
-  assert.deepEqual(jsFiles, ['Code.js']);
+  const expected = ['Code.js'];
+  if (fs.existsSync(path.join(root, 'Ja.js'))) expected.push('Ja.js');
+  assert.deepEqual(jsFiles, expected);
 });
 
 test('index and shared contain one byte-identical inline player block', () => {
@@ -100,4 +102,28 @@ test('marker extraction rejects missing, duplicate, and reversed boundaries', ()
   assert.throws(() => extractMarkedBlock('start start end', 'start', 'end'), /exactly once/);
   assert.throws(() => extractMarkedBlock('start end end', 'start', 'end'), /exactly once/);
   assert.throws(() => extractMarkedBlock('end then start', 'start', 'end'), /reversed/);
+});
+
+test('both heads include one common stylesheet with the only copy of the map CSS', () => {
+  const style = fs.readFileSync(path.join(root, 'style.html'), 'utf8');
+  const map = fs.readFileSync(path.join(root, 'src/map-experience.css'), 'utf8').trim();
+  assert.equal(countOccurrences(style, map), 1);
+  for (const page of [indexHtml, sharedHtml]) {
+    const slot = '<?!= commonStyle ?>';
+    assert.equal(countOccurrences(page, slot), 1);
+    assert.ok(extractMarkedBlock(page, '<head>', '</head>').includes(slot));
+    assert.ok(!page.includes('.dtp-map-toggle{'));
+    assert.ok(!page.includes('--color-text:'));
+  }
+});
+
+test('display controls appear once per page and member management stays in index', () => {
+  for (const marker of ['id="glass-options"', 'id="glass-fold"']) {
+    assert.equal(countOccurrences(indexHtml, marker), 1, marker);
+    assert.equal(countOccurrences(sharedHtml, marker), 1, marker);
+  }
+  for (const marker of ['id="member-template"', 'id="member-dialog"', 'id="member-open"', 'function renderMemberAccess(']) {
+    assert.equal(countOccurrences(indexHtml, marker), 1, marker);
+    assert.equal(countOccurrences(sharedHtml, marker), 0, marker);
+  }
 });

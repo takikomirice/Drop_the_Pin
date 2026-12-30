@@ -1,14 +1,15 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function functionSource(name) {
-  const start = indexHtml.indexOf(`function ${name}(`);
+  let start = indexHtml.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `Expected function ${name}`);
+  if (indexHtml.slice(start - 6, start) === 'async ') start -= 6;
   const open = indexHtml.indexOf('{', start);
   let depth = 0;
   for (let index = open; index < indexHtml.length; index += 1) {
@@ -172,7 +173,7 @@ function createHarness(options = {}) {
     Number,
     Math,
     Date,
-    canEdit: () => true,
+    canManageMap: () => true, canEdit: () => true,
     getBasePins: () => pins,
     getPinById: (id) => pins.find((pin) => pin.id === id) || null,
     getActivePinFilterState: () => ({
@@ -213,6 +214,7 @@ function createHarness(options = {}) {
     'canReorderPinList',
     'persistPinOrderFromContainer',
     'attachPinOrderSortable',
+    'appStorage', 'savePinPosition',
     'setupDndDropTargets',
     'setupMapDropTarget'
   ];
@@ -354,7 +356,7 @@ test('Sortable onStart still supplies the existing unplaced-pin map drop path', 
   sortable.options.onEnd({ item, from: harness.unplaced, to: harness.unplaced, oldIndex: 0, newIndex: 0 });
 
   assert.equal(dragoverPrevented, true);
-  assert.deepEqual(plain(harness.gasCalls), [{ name: 'movePin', payload: { id: 'U1', lat: 6, lng: 4 } }]);
+  assert.deepEqual(plain(harness.gasCalls), [{ name: 'movePin', payload: { id: 'U1', lat: 6, lng: 4, expectedUpdatedAt: '' } }]);
   assert.equal(harness.state.pins.find((pin) => pin.id === 'U1').lat, 6);
   assert.equal(harness.state.pins.find((pin) => pin.id === 'U1').lng, 4);
   assert.equal(harness.counters.mapRenders, 1);

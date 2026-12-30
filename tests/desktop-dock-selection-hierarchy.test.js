@@ -1,10 +1,10 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function functionBody(name) {
   const start = indexHtml.indexOf(`function ${name}`);
@@ -142,6 +142,6 @@ test('selection hierarchy preserves the existing selectedPinIds behavior and edi
   assert.match(build, /state\.selectedPinIds\.delete\(pin\.id\)/);
   assert.match(build, /state\.selectedPinIds\.add\(pin\.id\)/);
   assert.match(build, /updateBulkBar\(\)/);
-  assert.match(build, /if \(canEdit\(\)\)[\s\S]*aria-pressed/);
+  assert.match(build, /if \(canEdit\(pin\)\)[\s\S]*aria-pressed/);
   assert.match(build, /else[\s\S]*button\.setAttribute\('aria-label'/);
 });

@@ -2,6 +2,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { indexLanguage } = require('./index-language');
+const ja = indexLanguage('ja');
+const en = indexLanguage('en');
 
 const root = path.resolve(__dirname, '..');
 const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
@@ -41,8 +44,11 @@ test('route card visibility label is an accessible optimistic toggle', () => {
   assertIncludes(body, 'if (canEditRouteControls()) {');
   assertIncludes(body, 'updateRouteGroupOptimistic(routeId, { visible: nextVisible });');
   assertIncludes(body, 'state.routeVisibilityOverrides[routeId] = nextVisible;');
-  assertIncludes(body, 'renderPins();');
-  assertIncludes(body, 'renderSidePanel();');
+  assertIncludes(body, 'renderRouteChange();');
+  assertIncludes(body, 'renderRoutePanel();');
+  const change = sourceFunctionBody(indexHtml, 'renderRouteChange');
+  assertIncludes(change, 'renderPins();');
+  assertIncludes(change, 'listRouteBadgeHtml(button.dataset.pinId, render)');
   assertIncludes(body, "visibility.addEventListener('click', toggleRouteVisibilityFromCard);");
   assert.equal(body.includes("visibility.addEventListener('keydown'"), false);
   assert.equal(body.includes('summary.appendChild(visibility)'), false);
@@ -51,11 +57,12 @@ test('route card visibility label is an accessible optimistic toggle', () => {
 test('route display visibility drives lines, numbers, and route card state without hiding pins', () => {
   const layerBody = sourceFunctionBody(indexHtml, 'renderRouteGroupLayers');
   const numberBody = sourceFunctionBody(indexHtml, 'getRouteNumberDisplayForPin');
-  const pinRouteBody = sourceFunctionBody(indexHtml, 'isPinInAnyVisibleRoute');
+  const filterBody = sourceFunctionBody(indexHtml, 'filterPinsByState');
 
   assertIncludes(layerBody, 'if (!getRouteDisplayVisible(group) || group.showLine === false)');
   assertIncludes(numberBody, 'if (!group || !getRouteDisplayVisible(group) || group.showNumbers === false) continue;');
-  assert.equal(pinRouteBody.includes('getRouteDisplayVisible(group)'), false);
+  assert.doesNotMatch(filterBody, /route/i);
+  assert.equal(/isPinInAnyVisibleRoute|matchesRouteFilter|getSelectedRoutePinIdSet/.test(indexHtml), false);
 });
 
 test('entering edit mode clears temporary route visibility overrides', () => {
@@ -67,19 +74,23 @@ test('entering edit mode clears temporary route visibility overrides', () => {
 test('route detail edit controls no longer include the route visibility switch', () => {
   const body = sourceFunctionBody(indexHtml, 'renderRouteEditOverlay');
 
-  assert.equal(body.includes("buildRouteEditToggleControl('表示/非表示'"), false);
-  assertIncludes(body, "buildRouteEditToggleControl('番号を表示'");
-  assertIncludes(body, "buildRouteEditToggleControl('線を表示'");
-  assertIncludes(body, "buildRouteEditToggleControl('道路に沿わせる'");
-  assertIncludes(body, "buildRouteEditToggleControl('循環ルート'");
+  const labels = language => Array.from(
+    language.labelsIn(body).matchAll(/buildRouteEditToggleControl\('([^']+)'/g), match => match[1]
+  );
+  assert.equal(body.match(/buildRouteEditToggleControl\(/g).length, 4);
+  assert.deepEqual(labels(ja), ['番号を表示', '線を表示', '道路に沿わせる', '循環ルート']);
+  assert.deepEqual(labels(en), ['Show numbers', 'Show line', 'Follow roads', 'Loop route']);
 });
 
 test('share route clear action is labeled and behaves as explicit no-route selection', () => {
-  assertIncludes(indexHtml, "const SHARE_ROUTE_NONE_SENTINEL = '__share_no_routes__';");
-  assertIncludes(indexHtml, '<button id="share-route-clear-btn" class="ghost-btn" type="button">選択解除</button>');
-  assert.equal(indexHtml.includes('<button id="share-route-clear-btn" class="ghost-btn" type="button">全ルートに戻す</button>'), false);
+  assert.equal(indexHtml.includes('__share_no_routes__'), false);
+  assert.equal(indexHtml.match(/id="share-route-clear-btn"/g).length, 1);
+  assertIncludes(ja.markup(indexHtml), '<button id="share-route-clear-btn" class="ghost-btn" type="button">選択解除</button>');
+  assertIncludes(en.markup(indexHtml), '<button id="share-route-clear-btn" class="ghost-btn" type="button">Clear selection</button>');
   assertIncludes(indexHtml, 'state.shareManager.routeTargets = [];');
-  assertIncludes(indexHtml, "if (isShareRouteSelectionNone(routeIds)) return '表示するルート: なし';");
+  assert.equal(indexHtml.includes('isShareRouteSelectionNone'), false);
+  assert.equal(indexHtml.includes('state.shareManager.routeIds'), false);
+  assert.equal(sourceFunctionBody(indexHtml, 'renderShareLinks').includes('item.routeIds'), false);
 
   const filterBody = sourceFunctionBody(indexHtml, 'getActivePinFilterState');
   assert.equal(filterBody.includes('routeIds: state.shareManager.routeIds'), false);

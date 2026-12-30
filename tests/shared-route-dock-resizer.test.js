@@ -148,7 +148,7 @@ function pointerEvent(overrides = {}) {
 test('desktop shared route expansion owns one accessible separator and mobile hides it', () => {
   assert.match(
     sharedHtml,
-    /id="shared-route-resizer"[^>]*role="separator"[^>]*aria-orientation="horizontal"[^>]*tabindex="0"[^>]*aria-label="ピン領域とルート領域の高さを調整"[^>]*aria-valuemin="0"[^>]*aria-valuemax="0"[^>]*aria-valuenow="0"/
+    /id="shared-route-resizer"[^>]*role="separator"[^>]*aria-orientation="horizontal"[^>]*tabindex="0"[^>]*data-i18n-aria-label="shared.resize" aria-label="Adjust the height of the pin and route lists"[^>]*aria-valuemin="0"[^>]*aria-valuemax="0"[^>]*aria-valuenow="0"/
   );
   assert.match(css, /#shared-route-resizer\s*\{[^}]*display:\s*none/);
   assert.match(css, /@media \(min-width:\s*900px\)[\s\S]*#shared-side-panel\.shared-route-dock-expanded #shared-route-resizer\s*\{[^}]*display:\s*block/);

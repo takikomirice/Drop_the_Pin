@@ -84,10 +84,10 @@ globalThis.__routeDisplayFn = ${name};`;
 
 test('shared panel is split into route and pin sections', () => {
   assertIncludes(sharedHtml, '<section id="shared-route-section" role="tabpanel" aria-labelledby="shared-mobile-routes-tab">');
-  assertIncludes(sharedHtml, '<h3 class="shared-section-title">ルート</h3>');
+  assertIncludes(sharedHtml, '<h3 class="shared-section-title" data-i18n="shared.routes">Routes</h3>');
   assertIncludes(sharedHtml, '<div id="shared-route-list"></div>');
   assertIncludes(sharedHtml, '<section id="shared-pin-section" role="tabpanel" aria-labelledby="shared-mobile-pins-tab">');
-  assertIncludes(sharedHtml, '<h3 class="shared-section-title">ピン</h3>');
+  assertIncludes(sharedHtml, '<h3 class="shared-section-title" data-i18n="shared.pins">Pins</h3>');
   assertIncludes(sharedHtml, '<div id="shared-list"></div>');
 });
 
@@ -172,11 +172,11 @@ test('route list helpers and renderer implement expected interactions', () => {
     'function getSharedRouteDisplayState(routeId)',
     'function cycleSharedRouteDisplayMode(routeId)',
     "routeSection.style.display = ''",
-    '公開されているルートはありません。',
+    'shared.noRoutes',
     'cycleSharedRouteDisplayMode(routeId);',
     'renderSharedRouteList();',
-    'renderSharedPins();',
-    'renderSharedMap();',
+    'renderSharedPins(numbers);',
+    'renderSharedMap(numbers);',
     'openSharedDetail(pin);',
     'highlightLinkedMarker(pin.id);'
   ].forEach((needle) => assertIncludes(sharedHtml, needle));
@@ -185,9 +185,12 @@ test('route list helpers and renderer implement expected interactions', () => {
 test('shared route card meta omits state labels and marks hidden distance as straight', () => {
   const body = sourceFunctionBody(sharedHtml, 'getSharedRouteMetaText');
 
-  assertIncludes(body, "routePins.length + '地点・'");
+  assertIncludes(body, "count: routePins.length");
   assertIncludes(body, "getSharedRouteDisplayState(getSharedRouteId(group)) === 'hidden'");
-  assertIncludes(body, "'（直線距離）'");
+  assertIncludes(body, "hidden ? 'shared.straightSummary' : 'shared.summary'");
+  const ja = require('./shared-i18n-harness')();
+  assert.equal(ja.t('shared.summary', { count: 2, distance: '1 km' }), '2地点・1 km');
+  assert.equal(ja.t('shared.straightSummary', { count: 2, distance: '1 km' }), '2地点・1 km（直線距離）');
   assert.equal(/道路|直線(?!距離)|非表示/.test(body), false);
 
   const builderBody = sourceFunctionBody(sharedHtml, 'buildSharedPinRouteCard');
@@ -205,7 +208,7 @@ test('shared route display state and controls are declared without orphan pin co
   assertIncludes(sharedHtml, '<div class="shared-route-section-header">');
   assert.equal(sharedHtml.includes('id="shared-orphan-toggle"'), false);
   assert.equal(sharedHtml.includes('ルート外も表示'), false);
-  assertIncludes(sharedHtml, '<button id="shared-reset-routes" class="shared-control-btn shared-text-btn" type="button" title="ルート表示を初期状態に戻します">ルートも初期化</button>');
+  assertIncludes(sharedHtml, '<button id="shared-reset-routes" class="shared-control-btn shared-text-btn" type="button" data-i18n-title="shared.resetHint" title="Restore the original route display" data-i18n="shared.reset">Reset routes</button>');
 });
 
 test('shared route membership never removes pins client-side', () => {
@@ -229,8 +232,8 @@ test('route state reset restores route display state only', () => {
   assertIncludes(sharedHtml, 'state.routeVisibility = Object.assign({}, state.initialRouteVisibility);');
   assertIncludes(sharedHtml, 'state.routeDisplayMode = Object.assign({}, state.initialRouteDisplayMode);');
   assertIncludes(sharedHtml, 'renderSharedRouteList();');
-  assertIncludes(sharedHtml, 'renderSharedPins();');
-  assertIncludes(sharedHtml, 'renderSharedMap();');
+  assertIncludes(sharedHtml, 'renderSharedPins(numbers);');
+  assertIncludes(sharedHtml, 'renderSharedMap(numbers);');
   assertIncludes(sharedHtml, 'renderSharedRouteLayers();');
   assert.equal(body.includes('showOrphanPins'), false);
   assert.equal(/state\.activeTags\s*=/.test(body), false);
@@ -240,16 +243,19 @@ test('route state reset restores route display state only', () => {
 test('route list keeps an empty state while hiding route-only controls without orphan toggle state', () => {
   const body = functionBody('renderSharedRouteList');
   assert.equal(body.includes('orphanToggle'), false);
-  assertIncludes(body, '公開されているルートはありません。');
+  assertIncludes(body, 'shared.noRoutes');
   assertIncludes(sharedHtml, "resetRoutesButton.style.display = 'none';");
 });
 
 test('shared route-restricted links select route cards and lines without client-side pin rejection', () => {
-  assertIncludes(sharedHtml, 'allowedRouteIds: []');
-  assertIncludes(sharedHtml, "const SHARED_ROUTE_NONE_SENTINEL = '__share_no_routes__';");
-  assertIncludes(sharedHtml, 'function isSharedRouteSelectionNone(routeIds)');
+  const initialize = functionBody('initializeSharedView');
+  assertIncludes(initialize, 'Array.isArray(result.routes)');
+  assert.equal(initialize.includes('result.routeGroups'), false);
+  assert.equal(sharedHtml.includes('allowedRouteIds'), false);
+  assert.equal(sharedHtml.includes('normalizeSharedAllowedRouteIds'), false);
+  assert.equal(sharedHtml.includes('isSharedRouteSelectionNone'), false);
+  assert.equal(sharedHtml.includes('__share_no_routes__'), false);
   assert.equal(sharedHtml.includes('function hasSharedRouteRestriction()'), false);
-  assertIncludes(sharedHtml, 'state.allowedRouteIds = normalizeSharedAllowedRouteIds(result.allowedRouteIds);');
   assert.equal(sharedHtml.includes('if (!groups || !groups.length) return !hasSharedRouteRestriction();'), false);
   assert.equal(sharedHtml.includes('if (hasSharedRouteRestriction()) return false;'), false);
   assert.equal(sharedHtml.includes('orphanToggle'), false);
@@ -263,7 +269,7 @@ test('route visibility changes rerender pins and map without orphan toggle liste
 });
 
 test('Code.js exposes a shared road route cache reader without cache writes', () => {
-  assertIncludes(codeJs, 'function getSharedRoadRouteCache(data, routeId)');
+  assertIncludes(codeJs, 'function getSharedRoadRouteCache(data)');
   assertIncludes(codeJs, 'function getSharedRoadRouteCache_(token, routeId)');
   assertIncludes(codeJs, 'getSharedRoadRouteCache: getSharedRoadRouteCache');
 
@@ -280,7 +286,7 @@ test('Code.js exposes a shared road route cache reader without cache writes', ()
   assertIncludes(body, 'getSharedRouteGroups_(sharedPins, allRouteGroups)');
   assertIncludes(body, "group.routeMode !== 'road'");
   assertIncludes(body, 'const expectedCacheKey = buildSharedRoadRouteCacheKey_(group, pinById, SHARED_ROAD_ROUTE_CACHE_PROVIDER);');
-  assertIncludes(body, 'readLatestRouteCacheEntryByCacheKey_(expectedCacheKey)');
+  assertIncludes(body, 'readLatestRouteCacheEntryByCacheKey_(expectedCacheKey, routeId)');
   assertIncludes(body, 'entry.routeId !== routeId');
   assertIncludes(body, 'return { ok: true, routeId: routeId, coords: entry.coords };');
   assert.equal(body.includes('readLatestRouteCacheEntryForRoute_(routeId)'), false);
@@ -292,9 +298,9 @@ test('Code.js validates route_cache rows against the shared route cache key', ()
   assertIncludes(codeJs, "const SHARED_ROAD_ROUTE_CACHE_PROVIDER = 'osrm';");
   assertIncludes(codeJs, 'function getRouteCacheSheetForRead_()');
   assertIncludes(codeJs, 'return getRequiredSheet_(ROUTE_CACHE_SHEET_NAME);');
-  assertIncludes(codeJs, 'function readLatestRouteCacheEntryByCacheKey_(cacheKey)');
-  assertIncludes(codeJs, 'function buildSharedRoadRouteCacheKey_(group, pinById, provider)');
-  assertIncludes(codeJs, 'roundSharedRouteCacheCoord_(entry.latLng[0])');
+  assertIncludes(codeJs, 'function readLatestRouteCacheEntryByCacheKey_(cacheKey, routeId)');
+  assertIncludes(codeJs, 'function buildSharedRoadRouteCacheKey_(group, pinById, provider, legacy)');
+  assertIncludes(codeJs, 'entry.latLng.map(roundSharedRouteCacheCoord_)');
   assertIncludes(codeJs, 'encodeURIComponent(entry.pinId)');
 
   const rowBody = sourceFunctionBody(codeJs, 'routeCacheRowToEntry_');
@@ -325,7 +331,7 @@ test('Code.js shared route display and road cache key follow pinIds order', () =
   assert.deepEqual(sameRealm(api.getSharedRoutePinIdsForDisplay_(group)), ['p2', 'p3', 'p1']);
   assert.equal(
     api.buildSharedRoadRouteCacheKey_(group, pinById, 'osrm'),
-    'osrm|road|false|p2:3.30000,4.40000>p3:5.50000,6.60000>p1:1.10000,2.20000'
+    'osrm|driving|road|false|p2:3.3,4.4>p3:5.5,6.6>p1:1.1,2.2'
   );
 });
 
@@ -338,9 +344,9 @@ test('Code.js reads the latest valid route_cache entry by exact cacheKey', () =>
     [cacheKey, 'route-new', '[{"lat":5,"lng":6},[7,8],["bad",9]]', 'osrm', '2026-04-02T00:00:00.000Z', '']
   ]);
 
-  const entry = api.readLatestRouteCacheEntryByCacheKey_(cacheKey);
-  assert.equal(entry.routeId, 'route-new');
-  assert.deepEqual(sameRealm(entry.coords), [[5, 6], [7, 8]]);
+  assert.equal(api.readLatestRouteCacheEntryByCacheKey_(cacheKey), null);
+  assert.equal(api.readLatestRouteCacheEntryByCacheKey_(cacheKey, 'route-new'), null);
+  assert.deepEqual(sameRealm(api.readLatestRouteCacheEntryByCacheKey_(cacheKey, 'route-old').coords), [[1,2],[3,4]]);
   assert.equal(api.routeCacheRowToEntry_([cacheKey, 'route-invalid', '[[1,2]]', 'osrm', '2026-04-04T00:00:00.000Z', '']), null);
 });
 
@@ -365,7 +371,10 @@ const __sharedGroup = {
   pinIds: ['p1', 'p2']
 };
 getShareLinkByToken_ = function(token) {
-  return token === 'share-token' ? { enabled: true, revokedAt: '' } : null;
+  return token === 'share-token' ? {
+    enabled: true, revokedAt: '', routeIds: ['route-1'], routeTargetsState: 'valid',
+    routeTargets: [{ type: 'pin-route', id: 'route-1' }]
+  } : null;
 };
 getSharedPinsForShareLink_ = function() { return __sharedPins; };
 getRouteGroups = function() { return [__sharedGroup]; };
@@ -385,7 +394,7 @@ test('shared.html draws cached road routes through GAS only and falls back to st
   assertIncludes(sharedHtml, "lineCap: 'round'");
   assertIncludes(sharedHtml, "lineJoin: 'round'");
   assertIncludes(sharedHtml, 'interactive: false');
-  assertIncludes(sharedHtml, "attachSharedRouteHitPolyline(layerGroup, latLngs, group, '道路');");
+  assertIncludes(sharedHtml, "attachSharedRouteHitPolyline(layerGroup, latLngs, group, 'shared.road');");
   assertIncludes(sharedHtml, 'drawSharedStraightRouteLine(layerGroup, latLngs, group);');
   assertIncludes(sharedHtml, "withGAS('getSharedRoadRouteCache', { token: state.token, routeId: key })");
   assertIncludes(sharedHtml, 'if (version !== sharedRouteRenderVersion) return;');
@@ -393,9 +402,9 @@ test('shared.html draws cached road routes through GAS only and falls back to st
 });
 
 test('shared.html keeps route popup method labels explicit and avoids road API calls', () => {
-  assertIncludes(sharedHtml, 'function buildSharedRouteInfoPopupHtml(group, latLngs, methodLabel)');
-  assertIncludes(sharedHtml, "const routeMethodLabel = String(methodLabel || '直線');");
-  assertIncludes(sharedHtml, "attachSharedRouteHitPolyline(layerGroup, latLngs, group, '直線');");
-  assertIncludes(sharedHtml, "attachSharedRouteHitPolyline(layerGroup, latLngs, group, '道路');");
+  assertIncludes(sharedHtml, 'function buildSharedRouteInfoPopup(group, latLngs, methodId)');
+  assertIncludes(sharedHtml, "value.dataset.i18n = methodId || 'shared.straight';");
+  assertIncludes(sharedHtml, "attachSharedRouteHitPolyline(layerGroup, latLngs, group, 'shared.straight');");
+  assertIncludes(sharedHtml, "attachSharedRouteHitPolyline(layerGroup, latLngs, group, 'shared.road');");
   assert.equal(/OSRM|router\.project-osrm|OpenRouteService|Directions API/.test(sharedHtml), false);
 });

@@ -1,10 +1,10 @@
+const { labelsIn, vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function functionBody(name) {
   const start = indexHtml.indexOf(`function ${name}`);
@@ -37,6 +37,7 @@ function createNarrowHarness(options = {}) {
   let dismissCalls = 0;
   let readinessRefreshCalls = 0;
   const context = {
+    mapExperience: { selectedId() { return null; } },
     state,
     document: {
       body: { classList: { toggle() {}, remove() {} } }
@@ -80,9 +81,9 @@ test('edit preview keeps the edit session while disabling every mutation path', 
   assert.match(preview, /state\.previewMode\s*=\s*next/);
   assert.match(preview, /classList\.toggle\('preview-mode'/);
   assert.match(preview, /renderPins\(\)/);
-  assert.match(preview, /renderSidePanel\(\)/);
+  assert.match(preview, /renderSidePanel\(renderPins\(\)\)/);
   assert.match(indexHtml, /プレビュー中/);
-  assert.match(indexHtml, /編集に戻る/);
+  assert.match(labelsIn(indexHtml), /編集に戻る/);
   assert.match(indexHtml, />プレビュー</);
 });
 
@@ -100,7 +101,7 @@ test('preview switching is rejected while imports or saves are unsettled', () =>
   const preview = functionBody('setPreviewMode');
   assert.match(preview, /hasPreviewModeBlockingWork\(pendingOptions\)/);
   assert.match(preview, /includeRouteMapAddDraft:\s*false/);
-  assert.match(preview, /完了までお待ちください/);
+  assert.match(labelsIn(preview), /完了までお待ちください/);
   assert.match(preview, /return;/);
 });
 
@@ -147,14 +148,14 @@ test('narrow view hides edit-only controls, keeps core topbar actions, and resto
   const canEditBody = functionBody('canEdit');
   const canEdit = vm.runInNewContext(`(function() {${canEditBody}})`, {
     hasEditToken: true,
-    state: { initializing: false, editMode: true, previewMode: false, narrowView: true, shareMode: false }
+    state: { permissions: { canManageMap: true, canCreatePin: true }, initializing: false, editMode: true, previewMode: false, narrowView: true, shareMode: false }
   });
   assert.equal(canEdit(), false);
 
   const canEditRouteControlsBody = functionBody('canEditRouteControls');
   const canEditRouteControls = vm.runInNewContext(`(function() {${canEditRouteControlsBody}})`, {
     hasEditToken: true,
-    state: { initializing: false, editMode: true, previewMode: false, narrowView: true, shareMode: false }
+    state: { permissions: { canManageMap: true, canCreatePin: true }, initializing: false, editMode: true, previewMode: false, narrowView: true, shareMode: false }
   });
   assert.equal(canEditRouteControls(), true, 'route card controls remain editable on narrow screens');
   assert.doesNotMatch(canEditRouteControlsBody, /narrowView/);
@@ -178,7 +179,7 @@ test('narrow view hides edit-only controls, keeps core topbar actions, and resto
   assert.match(viewport, /state\.narrowView\s*=\s*narrow/);
   assert.match(viewport, /classList\.toggle\('narrow-view'/);
   assert.match(viewport, /renderPins\(\)/);
-  assert.match(viewport, /renderSidePanel\(\)/);
+  assert.match(viewport, /renderSidePanel\(renderPins\(\)\)/);
   assert.match(viewport, /invalidateMapAfterPanelTransition\(\)/);
   assert.doesNotMatch(viewport, /state\.previewMode\s*=/);
   assert.doesNotMatch(viewport, /state\.editMode\s*=/);
@@ -234,8 +235,8 @@ test('mobile bottom sheet switches between pin list and all unified routes', () 
   const renderState = functionBody('renderMobileSheetState');
   assert.match(renderState, /mobile-sheet-routes/);
   assert.match(renderState, /aria-selected/);
-  assert.match(renderState, /読み込み中/);
-  assert.match(renderState, /読み込めませんでした/);
+  assert.match(labelsIn(renderState), /読み込み中/);
+  assert.match(labelsIn(renderState), /読み込めませんでした/);
   assert.match(renderState, /state\.viewLoadError/);
 
   const routePanel = functionBody('renderRoutePanel');
@@ -248,10 +249,10 @@ test('mobile bottom sheet switches between pin list and all unified routes', () 
 test('viewing cards are keyboard-sized detail links and only editable rows receive drag handles', () => {
   const listItem = functionBody('buildListItem');
   assert.match(listItem, /view-card-chevron/);
-  assert.match(listItem, /if \(!canEdit\(\)\)/);
+  assert.match(listItem, /if \(!canEdit\(pin\)\)/);
   assert.doesNotMatch(listItem, /dragHandle\.draggable\s*=\s*true/);
   assert.doesNotMatch(listItem, /button\.draggable\s*=\s*true/);
-  assert.match(listItem, /aria-label', 'ピンを並べ替え'/);
+  assert.match(labelsIn(listItem), /dragHandle\.setAttribute\('aria-label', 'ピンを並べ替え'\)/);
   assert.match(functionBody('attachPinOrderSortable'), /draggable:\s*'\.pin-list-row'[\s\S]*handle:\s*'\.pin-drag-handle'/);
   assert.match(indexHtml, /\.view-card-chevron/);
   assert.match(indexHtml, /body\.narrow-view #side-panel \.pin-list-row\s*\{[^}]*min-height:\s*66px[^}]*margin-bottom:\s*5px/);

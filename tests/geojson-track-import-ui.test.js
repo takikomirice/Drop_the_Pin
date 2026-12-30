@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { indexLanguage } = require('./index-language');
 const vm = require('node:vm');
 
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
@@ -73,6 +74,7 @@ function loadModules(documentApi = createDocument()) {
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     console,
     Promise,
     Date,
@@ -91,12 +93,11 @@ function loadModules(documentApi = createDocument()) {
   vm.runInContext(
     `${indexHtml.slice(start, end)}\n`
       + 'globalThis.__trackModules = {'
-      + 'core: GeoJsonTrackInterchangeCore, geometry: TrackGeometryCore, '
-      + 'ui: typeof GeoJsonTrackImportUI === "undefined" ? null : GeoJsonTrackImportUI'
+      + 'ui: TrackFileImportUI, geometry: TrackGeometryCore, '
+      + 'adapters: [GeoJsonTrackImportAdapter, GpxTrackImportAdapter]'
       + '};',
     context
   );
-  assert.ok(context.__trackModules.ui, 'Expected GeoJsonTrackImportUI');
   return { ...context.__trackModules, documentApi };
 }
 
@@ -167,6 +168,7 @@ function createTrackServer() {
     map_info: [['ID'], ['pin-a']]
   };
   const sheets = {
+    config: require('./legacy-access-fixture').legacyConfig(),
     tracks: makeSheet([TRACKS_HEADERS]),
     track_segments: makeSheet([TRACK_SEGMENTS_HEADERS]),
     routes: makeSheet(originalRows.routes),
@@ -248,6 +250,13 @@ function file(overrides = {}) {
   };
 }
 
+function selectFile(controller, file) {
+  const input = { files: [file], value: 'selected' };
+  const result = controller.forKind('geojson').handleFileSelected({ target: input });
+  assert.equal(input.value, '');
+  return result;
+}
+
 function createController(options = {}) {
   const documentApi = options.documentApi || createDocument();
   const modules = loadModules(documentApi);
@@ -257,7 +266,7 @@ function createController(options = {}) {
   const savedTracks = [];
   const controller = modules.ui.create({
     state,
-    trackCore: modules.core,
+    adapters: modules.adapters,
     documentApi,
     canUse: options.canUse || (() => true),
     canStartImport: options.canStartImport || (() => true),
@@ -283,8 +292,17 @@ test('Data exposes separate Point and route GeoJSON inputs while shared view exp
   ]) {
     assert.match(indexHtml, new RegExp(`id="${id}"`), id);
   }
-  assert.match(indexHtml, /id="geojson-interchange-section"[\s\S]*?GeoJSON Point[\s\S]*?id="geojson-import-button"[^>]*>[\s\S]*?<span class="action-label">取込<\/span><\/button>/);
-  assert.match(indexHtml, /id="geojson-track-import-section"[\s\S]*?GeoJSONルート[\s\S]*?id="geojson-track-import-button"[^>]*>[\s\S]*?<span class="action-label">取込<\/span><\/button>/);
+  for (const [language, title, action] of [['ja', 'GeoJSONルート', '取込'], ['en', 'GeoJSON routes', 'Import']]) {
+    const html = indexLanguage(language).markup(indexHtml);
+    const point = html.match(/id="geojson-interchange-section"[\s\S]*?<\/button>/)[0];
+    const route = html.match(/id="geojson-track-import-section"[\s\S]*?<\/button>/)[0];
+    assert.match(point, /GeoJSON Point[\s\S]*?id="geojson-import-button"/);
+    assert.ok(route.includes('<div class="data-operation-title">' + title + '</div>'));
+    assert.match(route, /id="geojson-track-import-button"/);
+    for (const section of [point, route]) {
+      assert.ok(section.endsWith('<span class="action-label">' + action + '</span></button>'));
+    }
+  }
   assert.match(indexHtml, /id="geojson-track-file-input"[^>]*accept="\.geojson,\.json,application\/geo\+json,application\/json"/);
   assert.doesNotMatch(sharedHtml, /geojson-track-|GeoJSONトラックインポート/);
   assert.doesNotMatch(sharedHtml, /track-import-preview-overlay/);
@@ -311,7 +329,7 @@ test('route preview is dedicated, editable, summary-only, and text-safe', () => 
 
 test('track preview color swatches are rebuilt from PIN_COLORS without duplicates', async () => {
   const setup = createController();
-  await setup.controller.importFile(file());
+  await selectFile(setup.controller, file());
   const palette = setup.documentApi.getElementById('track-import-preview-color');
   assert.deepEqual(palette.children.map((button) => [
     button.dataset.pinColor, button.title, button['aria-label'], button['aria-pressed']
@@ -323,13 +341,14 @@ test('track preview color swatches are rebuilt from PIN_COLORS without duplicate
   assert.equal(palette.value, '#2196f3');
   assert.equal(palette.children[1]['aria-pressed'], 'true');
   assert.equal(setup.controller.discard(), true);
-  await setup.controller.importFile(file({ name: 'second.geojson' }));
+  await selectFile(setup.controller, file({ name: 'second.geojson' }));
   assert.equal(palette.children.length, 2);
 });
 
 test('file selection resets immediately and rejects oversized files before File.text', async () => {
   const exact = createController();
-  assert.ok(await exact.controller.importFile(file({ size: 5 * 1024 * 1024 })));
+  assert.equal('importFile' in exact.controller.forKind('geojson'), false);
+  assert.ok(await selectFile(exact.controller, file({ size: 5 * 1024 * 1024 })));
   assert.equal(exact.controller.discard(), true);
 
   const { controller, state, documentApi } = createController();
@@ -337,7 +356,7 @@ test('file selection resets immediately and rejects oversized files before File.
   const input = documentApi.getElementById('geojson-track-file-input');
   input.value = 'C:\\fakepath\\large.geojson';
   input.files = [file({ size: 5 * 1024 * 1024 + 1, text: async () => { reads += 1; return geoJson(); } })];
-  const result = await controller.handleFileSelected({ target: input });
+  const result = await controller.forKind('geojson').handleFileSelected({ target: input });
   assert.equal(input.value, '');
   assert.equal(result, null);
   assert.equal(reads, 0);
@@ -352,9 +371,9 @@ test('one active read blocks another and settings close invalidates delayed resu
   let settingsOpen = true;
   const setup = createController({ isSettingsOpen: () => settingsOpen });
   const firstFile = file({ text: () => gate.promise });
-  const first = setup.controller.importFile(firstFile);
+  const first = selectFile(setup.controller, firstFile);
   assert.equal(setup.state.loading, true);
-  assert.equal(await setup.controller.importFile(file()), null);
+  assert.equal(await selectFile(setup.controller, file()), null);
   settingsOpen = false;
   setup.controller.invalidate();
   gate.resolve(geoJson());
@@ -368,7 +387,7 @@ test('one active read blocks another and settings close invalidates delayed resu
 
 test('successful parsing opens preview through the sole preserve path and displays metadata without points', async () => {
   const setup = createController();
-  const result = await setup.controller.importFile(file());
+  const result = await selectFile(setup.controller, file());
   assert.ok(result);
   assert.equal(setup.state.draft.trackId, 'uuid-1');
   assert.equal(setup.state.draft.revisionId, 'uuid-2');
@@ -404,7 +423,7 @@ test('GeoJSON generated routes use the common preview and resume a fixed failed 
       };
     }
   });
-  const imported = await setup.controller.importFile(file({
+  const imported = await selectFile(setup.controller, file({
     text: async () => interruptedGeoJson()
   }));
   assert.equal(imported.drafts.length, 2);
@@ -448,7 +467,7 @@ test('metadata remains editable until first save then the submitted payload and 
       return saveGate.promise;
     }
   });
-  await setup.controller.importFile(file());
+  await selectFile(setup.controller, file());
   setup.documentApi.getElementById('track-import-preview-name').value = 'Edited name';
   setup.documentApi.getElementById('track-import-preview-description').value = 'Edited description';
   setup.documentApi.getElementById('track-import-preview-color').value = '#2196f3';
@@ -472,6 +491,9 @@ test('metadata remains editable until first save then the submitted payload and 
   ]) assert.equal(setup.documentApi.getElementById(id).disabled, true, id);
   assert.equal(setup.documentApi.getElementById('track-import-preview-color').children.every((button) => button.disabled), true);
   assert.equal(setup.controller.discard(), false);
+  assert.equal(setup.controller.invalidate(), false);
+  assert.equal(setup.controller.close(), false);
+  assert.equal(setup.controller.isBusy(), true);
   saveGate.resolve({ ok: true, track: { ...requests[0].payload, orderIndex: 0 } });
   assert.equal(await saving, true);
   assert.equal(setup.state.saved, true);
@@ -495,7 +517,7 @@ test('response loss retries the identical track payload and deduplicated success
       return { ok: true, deduplicated: true, track: { ...existing, orderIndex: 0 } };
     }
   });
-  await setup.controller.importFile(file());
+  await selectFile(setup.controller, file());
   assert.equal(await setup.controller.save(), false);
   assert.equal(setup.state.retryable, true);
   assert.equal(setup.state.saved, false);
@@ -540,7 +562,7 @@ test('GeoJSON UI and saveTrackBundle converge after response loss and append mul
     }
   });
 
-  await setup.controller.importFile(file());
+  await selectFile(setup.controller, file());
   const firstTrackId = setup.state.draft.trackId;
   const firstRevisionId = setup.state.draft.revisionId;
   assert.equal(await setup.controller.save(), false);
@@ -551,7 +573,7 @@ test('GeoJSON UI and saveTrackBundle converge after response loss and append mul
   assert.deepEqual(plain(setup.state.submittedPayload), fixedPayload);
   assert.equal(setup.controller.close(), true);
 
-  await setup.controller.importFile(file({
+  await selectFile(setup.controller, file({
     name: 'evening.geojson',
     text: async () => geoJson().replace('Morning walk', 'Evening walk')
   }));
@@ -598,7 +620,7 @@ test('malformed successful responses keep the fixed payload retryable until a va
           : { ok: true, deduplicated: true, track: { ...request, orderIndex: 0 } };
       }
     });
-    await setup.controller.importFile(file());
+    await selectFile(setup.controller, file());
     assert.equal(await setup.controller.save(), false);
     assert.equal(setup.state.errorCode, 'TRACK_STORAGE_FAILED');
     assert.equal(setup.state.retryable, true);
@@ -618,7 +640,7 @@ test('malformed successful responses keep the fixed payload retryable until a va
       return { ok: true, track: Object.create(prototype) };
     }
   });
-  await inherited.controller.importFile(file());
+  await selectFile(inherited.controller, file());
   assert.equal(await inherited.controller.save(), false);
   assert.equal(inherited.state.errorCode, 'TRACK_STORAGE_FAILED');
   assert.equal(inherited.state.retryable, true);
@@ -655,7 +677,7 @@ test('successful response requires an own track and exact canonical submitted co
           : { ok: true, deduplicated: true, track: { ...request, orderIndex: 0 } };
       }
     });
-    await setup.controller.importFile(file());
+    await selectFile(setup.controller, file());
     assert.equal(await setup.controller.save(), false);
     assert.equal(setup.state.saved, false);
     assert.equal(setup.state.errorCode, 'TRACK_STORAGE_FAILED');
@@ -671,7 +693,7 @@ test('onSaved sync and async failures never turn an acknowledged save into failu
     () => Promise.reject(new Error('callback rejected'))
   ]) {
     const setup = createController({ onSaved });
-    await setup.controller.importFile(file());
+    await selectFile(setup.controller, file());
     assert.equal(await setup.controller.save(), true);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(setup.state.saved, true);
@@ -699,7 +721,7 @@ test('server errors use safe messages and retryability without exposing internal
         error: 'pointsJson internal_property stack trace secret'
       })
     });
-    await setup.controller.importFile(file());
+    await selectFile(setup.controller, file());
     assert.equal(await setup.controller.save(), false);
     assert.equal(setup.state.errorCode, errorCode);
     const retryable = errorCode === 'INVALID_TRACK_PAYLOAD' || errorCode === 'TRACK_STORAGE_CORRUPTED'
@@ -713,17 +735,17 @@ test('server errors use safe messages and retryability without exposing internal
 
 test('discard and preview initialization failure release all ownership and permit a later file', async () => {
   const setup = createController();
-  await setup.controller.importFile(file());
+  await selectFile(setup.controller, file());
   assert.equal(setup.controller.discard(), true);
   assert.equal(setup.state.draft, null);
   assert.equal(setup.state.submittedPayload, null);
-  assert.equal(await setup.controller.importFile(file({ name: 'again.geojson' })) !== null, true);
+  assert.equal(await selectFile(setup.controller, file({ name: 'again.geojson' })) !== null, true);
 
   const brokenDocument = createDocument();
   const overlay = brokenDocument.getElementById('track-import-preview-overlay');
   overlay.classList.add = () => { throw new Error('DOM failed'); };
   const broken = createController({ documentApi: brokenDocument });
-  assert.equal(await broken.controller.importFile(file()), null);
+  assert.equal(await selectFile(broken.controller, file()), null);
   assert.equal(broken.state.draft, null);
   assert.equal(broken.state.submittedPayload, null);
   assert.equal(broken.state.loading, false);

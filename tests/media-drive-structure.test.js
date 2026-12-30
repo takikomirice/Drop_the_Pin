@@ -2,7 +2,21 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createHarness } = require('./drive-photo-import-server-harness');
 
-const GUIDE_NAME = 'ここに直接ファイルを入れてください.txt';
+const GUIDE_NAME = 'Place files directly here.txt';
+const LEGACY_GUIDE = 'ここに直接ファイルを入れてください.txt';
+
+test('an existing Japanese guide is preserved and a mixed duplicate is rejected before writing', () => {
+  const h = createHarness();
+  h.addFile('legacy_file_AAAAAA', LEGACY_GUIDE, 'text/plain', [3], [h.rootId]);
+  seedExpectedStructure(h);
+  assert.deepEqual(h.directFileNames(h.rootId), [LEGACY_GUIDE]);
+  assert.deepEqual(h.fileBytes(LEGACY_GUIDE), [3]);
+  h.addFile('guide_file_BBBBBBB', GUIDE_NAME, 'text/plain', [], [h.rootId]);
+  h.audit.writes.length = 0;
+  const result = h.api.ensureMediaDriveStructure(h.tokenPayload({}));
+  assert.equal(result.errorCode, 'DRIVE_MEDIA_STRUCTURE_AMBIGUOUS');
+  assert.deepEqual(h.audit.writes, []);
+});
 
 function plainStructure(value) {
   return JSON.parse(JSON.stringify(value));

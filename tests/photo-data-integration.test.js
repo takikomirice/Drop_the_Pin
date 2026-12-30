@@ -83,7 +83,7 @@ test('photo read requires edit authentication and rejects invalid or missing pin
       __editToken: 'invalid',
       pinId: 'pin-existing-0001'
     }),
-    /編集/
+    /EDIT_ACCESS_DENIED/
   );
 
   const valid = harnessWithPhoto().harness;

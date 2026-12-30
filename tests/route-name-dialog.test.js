@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
+const { indexLanguage } = require('./index-language');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 
@@ -19,7 +19,8 @@ function functionSource(name) {
   assert.fail(`Could not parse ${name}`);
 }
 
-function createHarness() {
+function createHarness(language = 'ja') {
+  const { vm } = indexLanguage(language);
   const elements = Object.create(null);
   const openRecords = [];
   const closed = [];
@@ -99,7 +100,6 @@ function createHarness() {
       field.focus();
       return false;
     },
-    setActionButtonLabel(button, label) { button.textContent = label; },
     openOverlay(id) {
       openRecords.push({ id, opener: documentApi.activeElement });
       elements[id].classList.add('open');
@@ -117,7 +117,7 @@ function createHarness() {
   };
 
   [
-    'setRouteNameDialogBusy', 'validateRouteNameDialog', 'commitNewRouteGroup',
+    'setActionButtonLabel', 'setRouteNameDialogBusy', 'validateRouteNameDialog', 'commitNewRouteGroup',
     'openRouteNameDialog', 'closeRouteNameDialog', 'submitRouteNameDialog',
     'createRouteGroup', 'editRouteGroupName'
   ].forEach((name) => {
@@ -141,13 +141,15 @@ test('route name form is one accessible app overlay and native prompts are absen
 });
 
 test('new route approval preserves creation defaults and queue arguments', () => {
-  const harness = createHarness();
+  const harness = createHarness('en');
   const opener = harness.elements['route-edit-name-action'];
   opener.focus();
 
   assert.equal(harness.context.createRouteGroup(), true);
   assert.equal(harness.state.routeNameDialog.mode, 'create');
-  assert.equal(harness.elements['route-name-input'].value, '新しいルート');
+  assert.equal(harness.elements['route-name-title'].textContent, 'Create a route from pins');
+  assert.equal(harness.elements['route-name-submit'].textContent, 'Add');
+  assert.equal(harness.elements['route-name-input'].value, 'New route');
   harness.elements['route-name-input'].value = ' 新規ルート ';
 
   assert.equal(harness.context.submitRouteNameDialog(), true);
@@ -167,6 +169,9 @@ test('new route cancellation and validation do not mutate route state', () => {
   const harness = createHarness();
   const before = harness.state.routeGroups.length;
   harness.context.createRouteGroup();
+  assert.equal(harness.elements['route-name-title'].textContent, 'ピンからルートを作成');
+  assert.equal(harness.elements['route-name-input'].value, '新しいルート');
+  assert.equal(harness.elements['route-name-submit'].textContent, '追加');
   harness.elements['route-name-input'].value = '   ';
 
   assert.equal(harness.context.submitRouteNameDialog(), false);

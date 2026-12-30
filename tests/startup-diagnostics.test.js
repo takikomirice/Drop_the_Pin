@@ -1,13 +1,13 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const codeJs = fs.readFileSync(path.join(root, 'Code.js'), 'utf8');
-const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(root, 'docs/guide.ja.md'), 'utf8');
 
 function functionSource(source, name) {
   const start = source.indexOf(`function ${name}(`);
@@ -150,6 +150,18 @@ test('pin-add-ready is recorded once at the first formal enable', () => {
   assert.equal(logs.filter((line) => line.includes('stage=pin-add-ready')).length, 1);
 });
 
+test('startup diagnostics records synchronous work without separate completion calls', () => {
+  const { diagnostics } = createDiagnosticsHarness();
+  const failure = new Error('secret');
+  assert.equal(diagnostics.measureSync('map-ready', () => 42), 42);
+  assert.throws(() => diagnostics.measureSync('pins-render', () => { throw failure; }), error => error === failure);
+  const records = diagnostics.getRecords();
+  assert.equal(records.find(entry => entry.stage === 'map-ready').result, 'success');
+  assert.equal(records.find(entry => entry.stage === 'pins-render').result, 'failure');
+  assert.equal('success' in diagnostics, false);
+  assert.equal('failure' in diagnostics, false);
+});
+
 test('rejected startup work closes its stage as failure and preserves rejection', async () => {
   const { diagnostics } = createDiagnosticsHarness();
   const failure = new Error('secret raw exception');
@@ -241,7 +253,7 @@ test('shared viewing implementation remains free of startup diagnostics', () => 
   assert.doesNotMatch(sharedHtml, /startup-diagnostics|debugStartup|pin-add-ready/);
 });
 
-test('README documents safe startup diagnosis without claiming a speed optimization', () => {
+test('Japanese guide documents safe startup diagnosis without claiming a speed optimization', () => {
   assert.match(readme, /debugStartup=1/);
   assert.match(readme, /pin-add-ready/);
   assert.match(readme, /GAS.*呼び出し.*追加しません/);

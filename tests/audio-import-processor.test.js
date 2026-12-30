@@ -19,7 +19,7 @@ function loadProcessor() {
   const end = indexHtml.indexOf('const AudioPinImportWorkflow =', start);
   assert.notEqual(start, -1, 'ImportAudioItemProcessor must exist');
   assert.notEqual(end, -1, 'AudioPinImportWorkflow boundary must exist');
-  const context = { console, Blob, Uint8Array, ArrayBuffer, Promise };
+  const context = { DtpI18n: require('./shared-i18n-harness')('edit'), console, Blob, Uint8Array, ArrayBuffer, Promise };
   vm.runInNewContext(`${indexHtml.slice(start, end)}\nglobalThis.__api = ImportAudioItemProcessor;`, context);
   return { api: context.__api, source: indexHtml.slice(start, end) };
 }
@@ -193,6 +193,7 @@ test('cancel and release delegate resource ownership without double release', as
     releaseEditorResult: () => { releases += 1; }
   });
   await processor.processLocalFile(localFile(1024));
+  assert.equal('getResult' in processor, false);
   assert.equal(processor.release(), true);
   assert.equal(processor.release(), false);
   assert.equal(releases, 1);
@@ -226,7 +227,7 @@ test('cancel during asynchronous MP3 validation rejects the stale editor result 
   headerGate.resolve(Uint8Array.from([0x49, 0x44, 0x33, 4]).buffer);
 
   await assert.rejects(processing, (error) => error && error.code === 'AUDIO_IMPORT_CANCELLED');
-  assert.equal(processor.getResult(), null);
+  assert.equal(processor.release(), false);
 });
 
 test('cancel during long-duration confirmation rejects the stale result after the awaited choice', async () => {
@@ -247,5 +248,5 @@ test('cancel during long-duration confirmation rejects the stale result after th
   confirmationGate.resolve(true);
 
   await assert.rejects(processing, (error) => error && error.code === 'AUDIO_IMPORT_CANCELLED');
-  assert.equal(processor.getResult(), null);
+  assert.equal(processor.release(), false);
 });

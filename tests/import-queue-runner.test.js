@@ -331,7 +331,8 @@ test('a running runner rejects double start and can be reused after settlement',
   const secondFinal = await runner.start(second);
   assert.equal(secondFinal.status, 'completed');
   assert.deepEqual(processed, ['first-item-1', 'second-item-1']);
-  assert.equal(runner.getJob(), secondFinal);
+  assert.equal(runner.cancel(), secondFinal);
+  assert.equal('getJob' in runner, false);
 });
 
 test('state notification exceptions are isolated and event order includes item ids', async () => {

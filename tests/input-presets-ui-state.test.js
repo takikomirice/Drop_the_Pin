@@ -1,10 +1,10 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'));
 
 function functionSource(name) {
   const functionStart = indexHtml.indexOf(`function ${name}(`);
@@ -91,6 +91,7 @@ function createStateHarness(initial = {}, options = {}) {
     PIN_COLORS: [{ hex: '#e53935' }],
     PIN_ICONS: [{ id: 'default' }],
     PIN_STATUSES: ['未対応'],
+    canManageMap: () => options.canEdit !== false,
     canEdit: () => options.canEdit !== false,
     withEditToken: (payload) => Object.assign({ __editToken: 'token' }, payload),
     withGAS(method, payload) {

@@ -26,6 +26,7 @@ function loadDriveClientModules(extra = {}) {
   assert.notEqual(start, -1, 'Expected PhotoImportFileTypeCore');
   assert.notEqual(end, -1, 'Expected Drive source modules before MultiPhotoImportBuilder');
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     console,
     Number,
     Object,

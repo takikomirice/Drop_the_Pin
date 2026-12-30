@@ -152,13 +152,15 @@ test('TrackGeometryCore clone and persistable projections deep-copy only contrac
 
 test('TrackGeometryCore handles all-null elevation, all-empty time and empty geometry', () => {
   const core = loadCore();
-  const summary = core.computeSummary([
-    { index: 0, points: [{ lat: -90, lng: -180, elevation: null, time: '' }, { lat: 90, lng: 180, elevation: null, time: '' }] }
-  ]);
+  const base = { trackId: 't', revisionId: 'r', name: 'T', color: '#2196f3', sourceType: 'manual' };
+  const summary = core.normalizeTrack({ ...base, segments: [{ index: 0, points: [
+    { lat: -90, lng: -180, elevation: null, time: '' }, { lat: 90, lng: 180, elevation: null, time: '' }
+  ] }] });
   assert.equal(summary.minElevation, null);
   assert.equal(summary.maxElevation, null);
   assert.equal(summary.startTime, '');
   assert.equal(summary.endTime, '');
   assert.deepEqual(plain(summary.bounds), { south: -90, west: -180, north: 90, east: 180 });
-  assert.deepEqual(plain(core.computeSummary([]).bounds), null);
+  assert.equal(core.normalizeTrack({ ...base, segments: [] }).bounds, null);
+  assert.equal('computeSummary' in core, false);
 });

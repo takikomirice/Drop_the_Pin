@@ -1,10 +1,11 @@
+const { labelsIn, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 
 function blockAfter(source, marker) {
@@ -77,7 +78,7 @@ test('route and owned-pin scroll regions are keyboard reachable without changing
     indexHtml.indexOf('function buildRouteItem')
   );
   assert.match(pinList, /list\.tabIndex\s*=\s*0/);
-  assert.match(pinList, /setAttribute\('aria-label', '所属ピン一覧'\)/);
+  assert.match(labelsIn(pinList), /setAttribute\('aria-label', '所属ピン一覧'\)/);
   assert.match(pinList, /attachRoutePinSortable\(list, routeId, pinIds\)/);
   assert.match(indexHtml, /#route-list[\s\S]*addEventListener\('pointerdown',[\s\S]*stopPropagation/);
 });

@@ -103,11 +103,9 @@ test('rendered route line-style selects use the audited 44px control class', () 
 test('dynamic operation renderers use decorative SVG instead of character icons', () => {
   assert.match(functionSource('createActionIconElement'), /createElementNS/);
   assert.match(functionSource('createActionIconElement'), /aria-hidden/);
-  assert.match(functionSource('renderFolders'), /createActionIconElement[\s\S]*folder[\s\S]*chevron-right/);
   assert.match(functionSource('loadUploadFolder'), /createActionIconElement[\s\S]*folder[\s\S]*chevron-right/);
   assert.match(functionSource('buildRoutePinList'), /createActionIconElement[\s\S]*close/);
   assert.doesNotMatch(indexHtml, /📁|›|✖/u);
-  assert.match(functionSource('renderFolders'), /button\.setAttribute\('aria-label'/);
   assert.match(functionSource('loadUploadFolder'), /button\.setAttribute\('aria-label'/);
   assert.match(functionSource('buildRoutePinList'), /removeButton\.setAttribute\('aria-label'/);
 });

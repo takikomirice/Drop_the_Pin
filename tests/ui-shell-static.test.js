@@ -4,7 +4,8 @@ const path = require('node:path');
 const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8')
+  .replace('<?!= commonStyle ?>', () => fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8'));
 
 function countId(id) {
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -73,14 +74,14 @@ test('Pencil Foundations are exposed as light and dark CSS tokens', () => {
 
   [
     '--color-surface: #F7F8F5',
-    '--color-surface-muted: #EDF1EC',
+    '--color-surface-muted: #EDF2F5',
     '--color-surface-raised: #FFFFFF',
     '--color-text: #172019',
-    '--color-text-muted: #536158',
-    '--accent: #22643D',
-    '--accent-soft: #DCECDF',
-    '--accent-strong: #174A2D',
-    '--border: #C9D2CB',
+    '--color-text-muted: #465D6D',
+    '--accent: #406989',
+    '--accent-soft: #E0EBF2',
+    '--accent-strong: #294F6D',
+    '--border: #C6D3DB',
     '--danger: #B42318',
     '--warning: #8A4B08',
     '--info: #175CD3'
@@ -88,14 +89,14 @@ test('Pencil Foundations are exposed as light and dark CSS tokens', () => {
 
   [
     '--color-surface: #111713',
-    '--color-surface-muted: #252E27',
+    '--color-surface-muted: #243444',
     '--color-surface-raised: #1A211C',
-    '--color-text: #F2F6F3',
-    '--color-text-muted: #B8C3BB',
-    '--accent: #64C987',
-    '--accent-soft: #1F3A29',
-    '--accent-strong: #89DDA4',
-    '--border: #3C4940',
+    '--color-text: #EDF2F6',
+    '--color-text-muted: #C2D2DE',
+    '--accent: #A1CBE8',
+    '--accent-soft: #274257',
+    '--accent-strong: #BEDCF1',
+    '--border: #47596A',
     '--danger: #FF8B82',
     '--warning: #F3B35D',
     '--info: #84ADFF'

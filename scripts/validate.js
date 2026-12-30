@@ -4,9 +4,9 @@ const fs = require('node:fs');
 const root = path.resolve(__dirname, '..');
 const tests = fs.readdirSync(path.join(root, 'tests')).filter(name => name.endsWith('.test.js')).map(name => `tests/${name}`);
 const checks = [
-  ['scripts/sync-audio-vendor.js', '--check'],
-  ['scripts/sync-map-experience.js', '--check'],
+  ['scripts/build-app.js', '--check'],
   ['--check', 'Code.js'],
+  ['--check', 'Ja.js'],
   ['--test', ...tests],
   ['node_modules/@playwright/test/cli.js', 'test']
 ];

@@ -1,3 +1,4 @@
+const { markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -5,16 +6,16 @@ const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
 const codeJs = fs.readFileSync(path.join(root, 'Code.js'), 'utf8');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8');
-const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(root, 'docs/guide.ja.md'), 'utf8');
 const appsscript = fs.readFileSync(path.join(root, 'appsscript.json'), 'utf8');
 
 function assertIncludes(source, needle, message) {
   assert.ok(source.includes(needle), message || `Expected source to include ${needle}`);
 }
 
-test('README documents map providers and location privacy baseline', () => {
+test('Japanese guide documents map providers and location privacy baseline', () => {
   assertIncludes(readme, 'Leaflet.js + OpenStreetMap');
   assertIncludes(readme, 'Google Maps API は使っていません');
   assertIncludes(readme, 'EXIF GPS');
@@ -33,7 +34,7 @@ test('index help includes concise location privacy guidance', () => {
   assertIncludes(indexHtml, '必要に応じてピンを移動するか、未配置に戻してください。');
 });
 
-test('README documents edit URL operation and shared-view safety', () => {
+test('Japanese guide documents edit URL operation and shared-view safety', () => {
   assertIncludes(readme, '通常URLでは閲覧専用');
   assertIncludes(readme, 'mode=edit&editKey=');
   assertIncludes(readme, 'config シートの `EDIT_URL` から開きます');
@@ -56,14 +57,11 @@ test('index help briefly explains edit URL usage', () => {
   assertIncludes(indexHtml, 'configシートの EDIT_URL から開いてください。');
 });
 
-test('README marks legacy Apps Script mutation test helpers as non-recommended after edit tokens', () => {
-  assertIncludes(readme, 'testSaveMapData()');
-  assertIncludes(readme, 'testUpdatePin()');
-  assertIncludes(readme, 'testRouteCRUD()');
-  assertIncludes(readme, 'Phase 1以降');
+test('Japanese guide directs mutation checks to the edit UI and local tests without bypassing edit tokens', () => {
   assertIncludes(readme, '変更系関数は編集トークンで保護');
-  assertIncludes(readme, '直接実行用の動作確認としては非推奨');
-  assertIncludes(readme, '編集トークン免除');
+  assertIncludes(readme, '編集トークン免除やテスト専用の迂回経路は用意していない');
+  assertIncludes(readme, '編集URLからの画面操作');
+  assertIncludes(readme, 'ローカルテスト');
 });
 
 test('normal application code does not include Google Maps API hooks or keys', () => {
@@ -84,7 +82,7 @@ test('application loads Leaflet, OpenStreetMap tiles, and exif-js', () => {
   assertIncludes(indexHtml, 'https://router.project-osrm.org/route/v1/driving/');
 });
 
-test('README documents HEIC conversion, metadata caveats, licenses, and device checks', () => {
+test('Japanese guide documents HEIC conversion, metadata caveats, licenses, and device checks', () => {
   assertIncludes(readme, 'HEIC / HEIF');
   assertIncludes(readme, 'JPEG へ変換してから Google Drive へ保存');
   assertIncludes(readme, '共有方法');

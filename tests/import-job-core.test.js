@@ -156,10 +156,10 @@ test('registration status is persisted, allowlisted, validated, and independent 
   });
 
   const updated = api.updateDraftItem(job, 'item-1', { status: '対応中' });
-  assert.equal(updated.items[0].status, '対応中');
+  assert.equal(updated.items[0].status, 'in_progress');
   assert.equal(updated.items[0].uploadStatus, 'queued');
   assert.equal(job.items[0].status, '');
-  assert.equal(api.toPersistableItem(updated.items[0]).status, '対応中');
+  assert.equal(api.toPersistableItem(updated.items[0]).status, 'in_progress');
 
   const cleared = api.updateDraftItem(updated, 'item-1', { status: '' });
   assert.equal(cleared.items[0].status, '');
@@ -186,7 +186,7 @@ test('bulk draft updates validate every patch before atomically creating one nex
   ]);
   assert.notEqual(updated, job);
   assert.deepEqual(plain(updated.items.map((item) => item.tags)), [['共通'], []]);
-  assert.deepEqual(plain(updated.items.map((item) => item.status)), ['完了', '']);
+  assert.deepEqual(plain(updated.items.map((item) => item.status)), ['done', '']);
   assert.deepEqual(plain(job), before);
 
   assert.throws(() => api.updateDraftItems(job, [
@@ -219,22 +219,14 @@ test('ImportJob accepts up to 20 items and exposes initial counts', () => {
     processing: 0,
     waiting: 20
   });
-  assert.deepEqual(plain(api.getCounts(job)), plain(job.counts));
+  assert.equal('addItem' in api, false);
+  assert.equal('getCounts' in api, false);
 });
 
 test('ImportJob rejects a 21st item with an explicit limit error', () => {
   const api = loadImportJobCore();
-  const twentyItems = createItems(api, 20);
-  const job = api.createJob({ id: 'job-1', sourceType: 'photo', items: twentyItems });
-  const extraItem = api.createItem({ id: 'item-21', sourceType: 'photo' });
-
   assert.throws(
     () => api.createJob({ id: 'too-large', sourceType: 'photo', items: createItems(api, 21) }),
-    (error) => error.code === 'IMPORT_ITEM_LIMIT_EXCEEDED'
-      && /20/.test(error.message)
-  );
-  assert.throws(
-    () => api.addItem(job, extraItem),
     (error) => error.code === 'IMPORT_ITEM_LIMIT_EXCEEDED'
       && /20/.test(error.message)
   );
@@ -266,34 +258,6 @@ test('ImportJob rejects empty readiness and invalid or duplicate item ids', () =
       ]
     }),
     (error) => error.code === 'DUPLICATE_IMPORT_ITEM_ID'
-  );
-});
-
-test('items can be added only while a job is idle', () => {
-  const api = loadImportJobCore();
-  const idle = api.createJob({ id: 'job-1', sourceType: 'photo', items: createItems(api, 1) });
-  const withSecondItem = api.addItem(
-    idle,
-    api.createItem({ id: 'item-2', sourceType: 'photo' })
-  );
-  assert.equal(withSecondItem.items.length, 2);
-  assert.equal(idle.items.length, 1);
-
-  const ready = api.readyJob(withSecondItem);
-  assert.throws(
-    () => api.addItem(ready, api.createItem({ id: 'item-3', sourceType: 'photo' })),
-    (error) => error.code === 'INVALID_IMPORT_JOB_TRANSITION'
-  );
-
-  let completed = api.startJob(ready, '2026-07-10T10:00:00.000Z');
-  completed = api.markItemProcessing(completed, 'item-1');
-  completed = api.markItemSucceeded(completed, 'item-1', '2026-07-10T10:01:00.000Z');
-  completed = api.markItemProcessing(completed, 'item-2');
-  completed = api.markItemSucceeded(completed, 'item-2', '2026-07-10T10:02:00.000Z');
-  assert.equal(completed.status, 'completed');
-  assert.throws(
-    () => api.addItem(completed, api.createItem({ id: 'item-3', sourceType: 'photo' })),
-    (error) => error.code === 'INVALID_IMPORT_JOB_TRANSITION'
   );
 });
 
@@ -398,14 +362,13 @@ test('ImportJob aggregation reports succeeded, failed, processing, and waiting i
   job = api.markItemFailed(job, 'item-2', 'network error', '2026-07-10T10:02:00.000Z');
   job = api.markItemProcessing(job, 'item-3');
 
-  assert.deepEqual(plain(api.getCounts(job)), {
+  assert.deepEqual(plain(job.counts), {
     total: 4,
     succeeded: 1,
     failed: 1,
     processing: 1,
     waiting: 1
   });
-  assert.deepEqual(plain(job.counts), plain(api.getCounts(job)));
 });
 
 test('retry queues only failed items and never resends succeeded items', () => {

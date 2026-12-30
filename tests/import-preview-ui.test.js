@@ -191,18 +191,17 @@ function loadModules(options = {}) {
     { id: 'nature', label: '自然' }, { id: 'shop', label: '店' },
     { id: 'transit', label: '交通' }, { id: 'warning', label: '注意' }
   ];
-  context.PIN_STATUSES = ['未対応', '対応中', '完了', '保留'];
+  context.PIN_STATUSES = options.statuses || ['pending', 'in_progress', 'done', 'on_hold'];
+  context.DtpI18n = require('./import-i18n-harness')('ja');
   vm.createContext(context);
   vm.runInContext(
-    `${extractImportScript()}\nglobalThis.__applyCore = InputPresetApplyCore;\nglobalThis.__core = ImportJobCore;\nglobalThis.__ui = ImportPreviewUI;\nglobalThis.__openMulti = typeof openMultiPhotoImportPreview === 'undefined' ? null : openMultiPhotoImportPreview;`,
+    `${extractImportScript()}\nglobalThis.__applyCore = InputPresetApplyCore;\nglobalThis.__core = ImportJobCore;\nglobalThis.__ui = ImportPreviewUI;`,
     context
   );
   return {
     applyCore: context.__applyCore,
     core: context.__core,
     ui: context.__ui,
-    openMulti: context.__openMulti,
-    builder: context.__builder,
     elements: harness.elements
   };
 }
@@ -288,7 +287,7 @@ test('metadata pickers reuse the single-pin palette UI and render idempotently f
   assert.equal(elements['import-preview-edit-icon'].children[3].attributes['aria-pressed'], 'true');
   assert.deepEqual(
     elements['import-preview-edit-status'].children.map((option) => [option.value, option.textContent]),
-    [['', '未設定'], ['未対応', '未対応'], ['対応中', '対応中'], ['完了', '完了'], ['保留', '保留']]
+    [['', '未設定'], ['pending', '未対応'], ['in_progress', '対応中'], ['done', '完了'], ['on_hold', '保留']]
   );
 });
 
@@ -303,15 +302,17 @@ test('multi-photo discard uses the builder URL owner and deduplicates repeated U
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935' }],
     PIN_ICONS: [{ id: 'default' }],
-    PIN_STATUSES: ['未対応'],
+    PIN_STATUSES: ['pending'],
     createInlineIconSvg(icon) { return `<svg data-icon="${icon}"></svg>`; }
   };
+  context.DtpI18n = require('./import-i18n-harness')('ja');
   vm.createContext(context);
   vm.runInContext(
     `${extractImportScript()}\n`
       + 'globalThis.__builder = MultiPhotoImportBuilder;\n'
-      + 'globalThis.__ui = ImportPreviewUI;\n'
-      + 'globalThis.__openMulti = openMultiPhotoImportPreview;',
+      + 'globalThis.__workflow = MultiPhotoImportWorkflow;\n'
+      + 'globalThis.__processor = ImportPhotoItemProcessor;\n'
+      + 'globalThis.__flow = ImportFlowController;',
     context
   );
   let id = 0;
@@ -327,60 +328,31 @@ test('multi-photo discard uses the builder URL owner and deduplicates repeated U
     { name: 'one.jpg', type: 'image/jpeg' },
     { name: 'two.jpg', type: 'image/jpeg' }
   ];
-  const job = await session.start(files, {
-    tags: [], color: '#e53935', icon: 'default', status: ''
+  const state = {};
+  const workflow = context.__workflow.create({
+    state, builderApi: { ...context.__builder, create: () => session },
+    processorApi: context.__processor, flowApi: context.__flow
   });
-
-  let latest = null;
-  context.__openMulti(job, { onDraftChange(value) { latest = value; } });
+  await workflow.start(files, {
+    tags: [], color: '#e53935', icon: 'default', status: '', targetFolderId: 'folder'
+  });
+  assert.equal(harness.elements['import-preview-title'].textContent, '複数写真を確認');
+  assert.equal(harness.elements['import-preview-source'].textContent, '写真 2件');
+  assert.equal(harness.elements['import-preview-primary'].disabled, false);
   harness.elements['import-preview-edit-title'].value = 'edited';
   harness.elements['import-preview-editor'].dispatch(
     'change', harness.elements['import-preview-edit-title']
   );
+  const latest = state.job;
   assert.equal(latest.items[0].title, 'edited');
-  context.__ui.close();
-  context.__openMulti(latest);
-  context.__ui.close({ discard: true });
+  assert.equal(context.__builder.getResourceUrlApi(latest), state.resourceUrlApi);
+  harness.elements['import-preview-discard'].dispatch('click');
+  assert.equal(state.job, null);
 
   assert.deepEqual(customRevoked, ['blob:shared']);
   assert.deepEqual(globalRevoked, []);
   assert.equal(latest.items[0].runtime.originalFile, null);
   assert.equal(latest.items[1].runtime.originalFile, null);
-});
-
-test('hidePrimaryAction hides only opted-in preview primary actions and resets on close', () => {
-  const { core, ui, elements } = loadModules();
-  const job = createSampleJob(core);
-
-  ui.open({ job, onPrimaryAction() {}, hidePrimaryAction: true });
-  assert.equal(elements['import-preview-primary'].style.display, 'none');
-  assert.equal(elements['import-preview-primary'].disabled, true);
-  ui.close();
-
-  ui.open({ job, onPrimaryAction() {} });
-  assert.equal(elements['import-preview-primary'].style.display, '');
-  assert.equal(elements['import-preview-primary'].disabled, true);
-});
-
-test('multi-photo preview opener supplies safe copy, hides registration, and forwards the latest draft', () => {
-  const { core, ui, openMulti, elements } = loadModules();
-  const job = createSampleJob(core);
-  let latest = null;
-
-  assert.equal(typeof openMulti, 'function');
-  openMulti(job, { onDraftChange(value) { latest = value; } });
-  assert.equal(elements['import-preview-title'].textContent, '複数写真を確認');
-  assert.equal(elements['import-preview-source'].textContent, '写真 2件');
-  assert.equal(elements['import-preview-primary'].style.display, 'none');
-  elements['import-preview-edit-title'].value = '更新';
-  elements['import-preview-editor'].dispatch('change', elements['import-preview-edit-title']);
-  assert.equal(latest.items[0].title, '更新');
-  assert.equal(ui.getJob().items[0].title, '更新');
-  const failedButton = elements['import-preview-list'].children[1];
-  elements['import-preview-list'].dispatch('click', failedButton);
-  elements['import-preview-delete'].dispatch('click');
-  assert.equal(latest.items.length, 1);
-  assert.equal(latest.items[0].id, 'item-1');
 });
 
 test('discard-only policy hides normal close and always releases resources through one action', () => {
@@ -449,7 +421,7 @@ test('completion item label is scoped to one open and resets to the photo defaul
     items: createSampleJob(core).items.map((item) => ({ ...item, uploadStatus: 'succeeded', error: null })),
     counts: { total: 2, waiting: 0, processing: 0, succeeded: 2, failed: 0 }
   });
-  ui.open({ job: completed, closePolicy: 'discard-only', completionItemLabel: 'ピン' });
+  ui.open({ job: completed, closePolicy: 'discard-only', completionKind: 'pin' });
   assert.equal(elements['import-preview-completion-message'].textContent, '2件のピンを登録しました');
   ui.close();
   ui.open({ job: completed, closePolicy: 'discard-only' });
@@ -463,7 +435,7 @@ test('completion item label accepts only fixed product copy', () => {
     items: createSampleJob(core).items.map((item) => ({ ...item, uploadStatus: 'succeeded' })),
     counts: { total: 2, waiting: 0, processing: 0, succeeded: 2, failed: 0 }
   });
-  ui.open({ job: completed, closePolicy: 'discard-only', completionItemLabel: '<利用者入力>' });
+  ui.open({ job: completed, closePolicy: 'discard-only', completionKind: '<利用者入力>' });
   assert.equal(elements['import-preview-completion-message'].textContent, '2件の写真を登録しました');
 });
 
@@ -534,8 +506,7 @@ test('non-retryable failures stay visible with actionable guidance and cannot re
     }]
   });
   const completed = Object.assign({}, base, {
-    status: 'completed',
-    counts: core.getCounts(base)
+    status: 'completed'
   });
 
   ui.open({ job: completed, closePolicy: 'discard-only', onRetryAction() {} });
@@ -577,7 +548,7 @@ test('failed CSV rows are read-only but remain removable', () => {
       errorCode: 'CSV_ROW_LINKS_INVALID', retryable: false
     }]
   });
-  ui.open({ job, hidePrimaryAction: true, closePolicy: 'discard-only' });
+  ui.open({ job, closePolicy: 'discard-only' });
   assert.equal(elements['import-preview-edit-title'].disabled, true);
   assert.equal(elements['import-preview-edit-links'].disabled, true);
   assert.equal(elements['import-preview-delete'].disabled, false);
@@ -651,7 +622,7 @@ test('selected preset applications compose from current values and notify once p
   let draftChanges = 0;
   const candidates = [
     preset('first', { tagsMode: 'set', tags: ['最初'], colorMode: 'set', color: '#009688' }),
-    preset('second', { tagsMode: 'clear', iconMode: 'set', icon: 'food', statusMode: 'set', status: '完了' })
+    preset('second', { tagsMode: 'clear', iconMode: 'set', icon: 'food', statusMode: 'set', status: 'done' })
   ];
   ui.open({
     job,
@@ -672,7 +643,7 @@ test('selected preset applications compose from current values and notify once p
   assert.deepEqual(plain(applied.tags), []);
   assert.equal(applied.color, '#009688');
   assert.equal(applied.icon, 'food');
-  assert.equal(applied.status, '完了');
+  assert.equal(applied.status, 'done');
   assert.equal(applied.title, job.items[0].title);
   assert.equal(applied.runtime.previewUrl, 'blob:preview-1');
   assert.deepEqual(plain(applied.links), ['https://example.com', 'https://example.org']);
@@ -747,7 +718,7 @@ test('apply all performs one atomic job update and one draft notification', asyn
   ui.open({
     job,
     loadInputPresets: () => Promise.resolve(),
-    getInputPresets: () => [preset('all', { tagsMode: 'clear', statusMode: 'set', status: '保留' })],
+    getInputPresets: () => [preset('all', { tagsMode: 'clear', statusMode: 'set', status: 'on_hold' })],
     onDraftChange() { draftChanges += 1; }
   });
   await settle();
@@ -757,7 +728,7 @@ test('apply all performs one atomic job update and one draft notification', asyn
   const updated = ui.getJob();
   assert.notEqual(updated, job);
   assert.deepEqual(plain(updated.items.map((item) => item.tags)), [[], [], []]);
-  assert.deepEqual(plain(updated.items.map((item) => item.status)), ['保留', '保留', '保留']);
+  assert.deepEqual(plain(updated.items.map((item) => item.status)), ['on_hold', 'on_hold', 'on_hold']);
   assert.deepEqual(plain(updated.items.map((item) => item.uploadStatus)), ['queued', 'failed', 'succeeded']);
   assert.deepEqual(plain(updated.items.map((item) => item.attempts)), [2, 3, 1]);
   assert.equal(updated.items[1].error, 'keep me');
@@ -951,7 +922,7 @@ test('preview variants separate photo-only pane and status filters select visibl
   const settledItems = photoJob.items.map((item) => item.id === 'failed'
     ? { ...item, uploadStatus: 'succeeded', error: null }
     : item);
-  ui.setJob({ ...photoJob, items: settledItems, counts: core.getCounts({ items: settledItems }) });
+  ui.setJob(core.createJob({ ...photoJob, items: settledItems }));
   assert.equal(elements['import-preview-list'].children.length, 0);
   assert.equal(elements['import-preview-edit-title'].value, '');
 
@@ -972,10 +943,10 @@ test('retryable uncertain save result uses safe reconfirmation copy', () => {
       error: 'transport detail', errorCode: 'IMPORT_ITEM_SAVE_FAILED', retryable: true
     }]
   });
-  ui.open({ job: Object.assign({}, base, { status: 'completed', counts: core.getCounts(base) }) });
+  ui.open({ job: Object.assign({}, base, { status: 'completed' }) });
   assert.equal(
     elements['import-preview-item-error'].textContent,
-    '保存結果を確認できませんでした。安全に再確認します。'
+    '保存結果を確認できませんでした。「再試行」で保存状況を確認してください。'
   );
   assert.doesNotMatch(elements['import-preview-item-error'].textContent, /transport|response|idempotency/);
 });
@@ -1069,9 +1040,9 @@ test('idle items can be selected, edited, and removed through the UI', () => {
   elements['import-preview-edit-title'].value = '編集済み';
   elements['import-preview-editor'].dispatch('change', elements['import-preview-edit-title']);
   assert.equal(ui.getJob().items[0].title, '編集済み');
-  elements['import-preview-edit-status'].value = '保留';
+  elements['import-preview-edit-status'].value = 'on_hold';
   elements['import-preview-editor'].dispatch('change', elements['import-preview-edit-status']);
-  assert.equal(ui.getJob().items[0].status, '保留');
+  assert.equal(ui.getJob().items[0].status, 'on_hold');
   assert.equal(ui.getJob().items[0].uploadStatus, 'queued');
   assert.equal(elements['import-preview-edit-links'].value, 'https://example.com\nhttps://example.org');
   elements['import-preview-edit-links'].value = ' https://a.example \n\ninvalid-value\n';
@@ -1083,7 +1054,7 @@ test('idle items can be selected, edited, and removed through the UI', () => {
   assert.deepEqual(revoked, ['blob:preview-1']);
 });
 
-test('CSV preview customizes and resets the time label while hiding registration and clearing on close', () => {
+test('CSV preview customizes and resets the time label and clears on close', () => {
   const { core, ui, elements } = loadModules();
   const job = createSampleJob(core);
   let closedJob = null;
@@ -1091,7 +1062,6 @@ test('CSV preview customizes and resets the time label while hiding registration
     job,
     title: 'CSVインポートを確認',
     sourceLabel: 'CSV 2件',
-    hidePrimaryAction: true,
     closePolicy: 'discard-only',
     timeFieldLabel: 'イベント時刻',
     onClose(result) { closedJob = result.job; }
@@ -1099,7 +1069,7 @@ test('CSV preview customizes and resets the time label while hiding registration
   assert.equal(elements['import-preview-title'].textContent, 'CSVインポートを確認');
   assert.equal(elements['import-preview-source'].textContent, 'CSV 2件');
   assert.equal(elements['import-preview-time-field-label'].textContent, 'イベント時刻');
-  assert.equal(elements['import-preview-primary'].style.display, 'none');
+  assert.equal(elements['import-preview-primary'].disabled, true);
   assert.equal(elements['import-preview-close'].style.display, 'none');
   elements['import-preview-discard'].dispatch('click');
   assert.equal(closedJob, job);
@@ -1115,9 +1085,7 @@ test('ready jobs disable editing and deletion while remaining startable', () => 
   const items = base.items.map((item, index) => Object.assign({}, item, {
     uploadStatus: index === 0 ? 'succeeded' : 'queued'
   }));
-  const job = Object.assign({}, base, {
-    status: 'ready', items, counts: core.getCounts({ items })
-  });
+  const job = { ...core.createJob({ ...base, items }), status: 'ready' };
   ui.open({ job, title: '確認', sourceLabel: 'Drive', onPrimaryAction() {} });
 
   assert.equal(elements['import-preview-delete'].disabled, true);
@@ -1133,9 +1101,7 @@ test('running or processing jobs cannot close', () => {
   const items = base.items.map((item, index) => Object.assign({}, item, {
     uploadStatus: index === 0 ? 'processing' : 'queued'
   }));
-  const running = Object.assign({}, base, {
-    status: 'running', items, counts: core.getCounts({ items })
-  });
+  const running = { ...core.createJob({ ...base, items }), status: 'running' };
   ui.open({ job: running, title: '処理中', sourceLabel: '写真' });
 
   assert.equal(elements['import-preview-close'].disabled, true);

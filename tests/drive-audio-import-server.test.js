@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createHarness } = require('./drive-photo-import-server-harness');
+const { MAP_HEADERS, pinRow } = require('./audio-storage-harness');
 
 function plain(value) {
   return JSON.parse(JSON.stringify(value));
@@ -23,9 +24,8 @@ function seed(harness) {
 
 test('media inbox classifies only supported direct-root photos and audio with exact descriptors', () => {
   const managedAudioId = 'managed_audio_AAAA';
-  const mapHeaders = ['ID', 'ファイルID', '音声ID'];
   const harness = createHarness({ sheets: {
-    map_info: [mapHeaders, ['pin-audio', '', managedAudioId]]
+    map_info: [MAP_HEADERS, pinRow({ id: 'pin-audio', audioId: managedAudioId })]
   } });
   const ids = seed(harness);
   harness.addFile('photo_JPGAAAAAAAA', 'photo.jpg', 'image/jpeg', [1], [harness.rootId]);
@@ -171,7 +171,7 @@ test('audio read rejects completed root sources and managed root audio IDs just 
   completed[receiptHeaders.indexOf('sourceDriveFileId')] = 'completed_audio_AA';
   completed[receiptHeaders.indexOf('mediaKind')] = 'audio';
   const harness = createHarness({ sheets: {
-    map_info: [['ID', 'ファイルID', '音声ID'], ['pin-managed-audio', '', 'managed_audio_AAAA']],
+    map_info: [MAP_HEADERS, pinRow({ id: 'pin-managed-audio', audioId: 'managed_audio_AAAA' })],
     import_receipts: [receiptHeaders, completed]
   } });
   seed(harness);

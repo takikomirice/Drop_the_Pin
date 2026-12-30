@@ -169,7 +169,8 @@ function loadModules(options = {}) {
   };
   context.PIN_COLORS = [{ hex: '#e53935', label: '赤' }];
   context.PIN_ICONS = [{ id: 'default', label: '標準' }, { id: 'photo', label: '写真' }];
-  context.PIN_STATUSES = ['未対応', '対応中', '完了', '保留'];
+  context.PIN_STATUSES = ['pending', 'in_progress', 'done', 'on_hold'];
+  context.DtpI18n = require('./import-i18n-harness')('ja');
   vm.createContext(context);
   vm.runInContext(
     `${indexHtml.slice(start, end)}\n`
@@ -225,11 +226,9 @@ function createIdleJob(core, id, items) {
 
 function jobWithState(core, id, status, uploadStatuses) {
   const idle = createIdleJob(core, id, uploadStatuses.map((uploadStatus) => ({ uploadStatus })));
-  const items = idle.items;
   return Object.assign({}, idle, {
     status,
-    cancelRequested: status === 'cancelled',
-    counts: core.getCounts({ items })
+    cancelRequested: status === 'cancelled'
   });
 }
 

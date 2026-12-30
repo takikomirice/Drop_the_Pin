@@ -4,7 +4,9 @@ const path = require('node:path');
 const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
-const { replaceVendorRegion } = require(path.join(root, 'scripts', 'sync-audio-vendor.js'));
+const { buildApp } = require('../scripts/build-app');
+const vendor = require('../scripts/sync-audio-vendor');
+const { buildVendorRegion, locateVendorRegion } = vendor;
 const VENDOR_START = 'AUDIO_VENDOR_BUNDLE_START';
 const VENDOR_END = 'AUDIO_VENDOR_BUNDLE_END';
 
@@ -18,40 +20,36 @@ function rawIndexWithVendor(source, options = {}) {
   return `${prefix}${vendorRegion(source, newline)}${newline}<!DOCTYPE html>${newline}<html></html>${newline}`;
 }
 
-function replaceRegion(indexSource, desiredRegion) {
-  assert.equal(typeof replaceVendorRegion, 'function', 'generator must export its pure region replacer');
-  return replaceVendorRegion(indexSource, desiredRegion);
-}
-
 function countOccurrences(text, needle) {
   return text.split(needle).length - 1;
 }
 
-test('vendor generator replaces a valid stale prefix region', () => {
-  const original = rawIndexWithVendor('globalThis.staleVendor=true;', { prefix: ' \t\n' });
-  const desired = vendorRegion('globalThis.desiredVendor=true;');
-  const updated = replaceRegion(original, desired);
-
-  assert.equal(updated, ` \t\n${desired}\n<!DOCTYPE html>\n<html></html>\n`);
-  assert.equal(updated.includes('globalThis.staleVendor=true;'), false);
-  assert.equal(countOccurrences(updated, 'globalThis.desiredVendor=true;'), 1);
+test('vendor tooling no longer exports an in-place region replacer', () => {
+  assert.equal('replaceVendorRegion' in vendor, false);
 });
 
-test('vendor generator replacement is byte-idempotent for the same desired region', () => {
-  const original = rawIndexWithVendor('globalThis.staleVendor=true;', { newline: '\r\n' });
-  const desired = vendorRegion('globalThis.desiredVendor=true;');
-  const once = replaceRegion(original, desired);
-  const twice = replaceRegion(once, desired);
+test('buildApp emits a reproducible vendor prefix only on the index page', () => {
+  const app = buildApp();
+  const index = app['index.html'];
+  const { startIndex, afterEndIndex } = locateVendorRegion(index);
 
-  assert.equal(twice, once);
+  assert.equal(startIndex, 0);
+  assert.equal(index.slice(0, afterEndIndex), buildVendorRegion());
+  assert.ok(index.startsWith('\n<!DOCTYPE html>', afterEndIndex));
+  assert.ok(!app['shared.html'].includes('AUDIO_VENDOR_BUNDLE_'));
+  assert.ok(buildApp()['index.html'] === index, 'repeated builds must produce identical bytes');
+});
+
+test('vendor boundaries preserve offsets in a CRLF source', () => {
+  const source = rawIndexWithVendor('globalThis.vendor=true;', { newline: '\r\n', prefix: ' \t' });
+  assert.deepEqual(locateVendorRegion(source), {
+    startIndex: 2, afterEndIndex: source.indexOf('\r\n<!DOCTYPE html>')
+  });
 });
 
 test('vendor generator rejects a marker region after non-whitespace content', () => {
   const source = rawIndexWithVendor('globalThis.staleVendor=true;', { prefix: 'unexpected prefix\n' });
-  assert.throws(
-    () => replaceRegion(source, vendorRegion('globalThis.desiredVendor=true;')),
-    /prefix|whitespace|start/i
-  );
+  assert.throws(() => locateVendorRegion(source), /prefix|whitespace|start/i);
 });
 
 test('vendor generator rejects duplicate and reversed markers', () => {
@@ -59,44 +57,27 @@ test('vendor generator rejects duplicate and reversed markers', () => {
   const duplicateStart = valid.replace(VENDOR_START, `${VENDOR_START}\n${VENDOR_START}`);
   const duplicateEnd = valid.replace(VENDOR_END, `${VENDOR_END}\n${VENDOR_END}`);
   const reversed = `${VENDOR_END}\n<script>\nglobalThis.staleVendor=true;\n</script>\n${VENDOR_START}\n<!DOCTYPE html>`;
-  const desired = vendorRegion('globalThis.desiredVendor=true;');
 
-  assert.throws(() => replaceRegion(duplicateStart, desired), /marker|pair|once/i);
-  assert.throws(() => replaceRegion(duplicateEnd, desired), /marker|pair|once/i);
-  assert.throws(() => replaceRegion(reversed, desired), /marker|order/i);
+  assert.throws(() => locateVendorRegion(duplicateStart), /marker|pair|once/i);
+  assert.throws(() => locateVendorRegion(duplicateEnd), /marker|pair|once/i);
+  assert.throws(() => locateVendorRegion(reversed), /marker|order/i);
 });
 
 test('vendor generator rejects a non-plain script wrapper', () => {
   const source = rawIndexWithVendor('globalThis.staleVendor=true;')
     .replace('<script>', '<script type="text/javascript">');
-  assert.throws(
-    () => replaceRegion(source, vendorRegion('globalThis.desiredVendor=true;')),
-    /plain script|script wrapper/i
-  );
+  assert.throws(() => locateVendorRegion(source), /plain script|script wrapper/i);
 });
 
 test('vendor generator rejects an empty current script region', () => {
-  assert.throws(
-    () => replaceRegion(
-      rawIndexWithVendor('   '),
-      vendorRegion('globalThis.desiredVendor=true;')
-    ),
-    /empty|nonempty|source/i
-  );
+  assert.throws(() => locateVendorRegion(rawIndexWithVendor('   ')), /empty|nonempty|source/i);
 });
 
 test('vendor generator requires an adjacent index doctype after the end sentinel', () => {
   const region = vendorRegion('globalThis.staleVendor=true;');
-  const desired = vendorRegion('globalThis.desiredVendor=true;');
 
-  assert.throws(() => replaceRegion(`${region}\n<html></html>`, desired), /doctype|document|adjacent/i);
-  assert.throws(() => replaceRegion(`${region}\n\n<!DOCTYPE html>`, desired), /doctype|document|adjacent/i);
-});
-
-test('vendor generator makes stale valid source observably different for check mode', () => {
-  const original = rawIndexWithVendor('globalThis.staleVendor=true;');
-  const updated = replaceRegion(original, vendorRegion('globalThis.desiredVendor=true;'));
-  assert.notEqual(updated, original);
+  assert.throws(() => locateVendorRegion(`${region}\n<html></html>`), /doctype|document|adjacent/i);
+  assert.throws(() => locateVendorRegion(`${region}\n\n<!DOCTYPE html>`), /doctype|document|adjacent/i);
 });
 
 test('audio vendor package and generated bundle follow the delivery contract', () => {
@@ -135,8 +116,7 @@ test('audio vendor package and generated bundle follow the delivery contract', (
   assert.equal(sharedSource.includes('globalThis.Mediabunny='), false);
   assert.equal(sharedSource.includes('globalThis.MediabunnyMp3Encoder='), false);
 
-  const syncScript = fs.readFileSync(path.join(root, 'scripts', 'sync-audio-vendor.js'), 'utf8');
-  assert.match(syncScript, /path\.join\(root, ['"]index\.html['"]\)/);
+  assert.equal(buildVendorRegion(), vendorRegion(bundle));
 
   assert.equal(
     fs.readFileSync(path.join(root, 'vendor', 'mediabunny-LICENSE.txt'), 'utf8'),

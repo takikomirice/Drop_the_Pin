@@ -1,11 +1,12 @@
+const { vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
-const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 
 function functionSource(name) {
   const start = indexHtml.indexOf(`function ${name}(`);
@@ -111,9 +112,11 @@ test('side-panel rows reuse the same pin SVG, route color, and number-slot align
   assert.match(functionSource('createListPinHeadSvg'), /createPinMarkerSvg/);
 
   const build = functionSource('buildListItem');
-  assert.match(build, /getRouteNumberDisplayForPin\(pin\.id\)/);
-  assert.match(build, /createRouteNumberBadge\(routeNumberDisplay\.number,[\s\S]*routeNumberDisplay\.color\)/);
-  assert.match(build, /list-route-number-spacer/);
+  const badge = functionSource('listRouteBadgeHtml');
+  assert.match(build, /listRouteBadgeHtml\(pin\.id, render\)/);
+  assert.match(badge, /getRouteNumberDisplayForPin\(pinId, render\)/);
+  assert.match(badge, /createRouteNumberBadge\(routeNumberDisplay\.number,[\s\S]*routeNumberDisplay\.color\)/);
+  assert.match(badge, /list-route-number-spacer/);
   assert.ok(
     build.indexOf('${routeBadgeHtml}') < build.indexOf('${renderListThumb(pin)}'),
     'route number must precede the category pin in reading order'
@@ -131,4 +134,45 @@ test('round route badges and compact pins fit one and two digit labels on deskto
   assert.match(css, /\.list-thumb\s*\{[\s\S]*?width:\s*30px[\s\S]*?height:\s*36px[\s\S]*?overflow:\s*visible/);
   assert.match(css, /\.list-thumb-icon\s*\{[\s\S]*?width:\s*26px[\s\S]*?height:\s*36px/);
   assert.match(css, /body\.narrow-view #side-panel \.pin-list-row\s*\{[\s\S]*?min-height:\s*66px[\s\S]*?margin-bottom:\s*5px/);
+});
+
+test('two passes share one numbering pass per render and refresh on route changes', () => {
+  const first = { id: 'a', color: 'red', pinIds: ['x', ' x ', '', 'p'] };
+  const second = { id: 'b', color: 'blue', pinIds: ['p', 'q'] };
+  let scans = 0;
+  const api = {
+    state: { routeGroups: [first, second], routeVisibilityOverrides: {}, shareManager: { previewing: false } },
+    safeColor: color => color
+  };
+  const names = ['getRouteId', 'getRouteDisplayVisible', 'getShareRouteTargetKey', 'getShareRouteTargetsForState',
+    'getSharePreviewRouteTargetKeySet', 'isSharePreviewRouteTargetSelected', 'getRouteGroupsForLayerRender',
+    'normalizeRoutePinIds', 'getRoutePinIdsForDisplay', 'getRouteNumberDisplayForPin'];
+  vm.runInNewContext(names.map(functionSource).join('\n'), api);
+  const ids = api.getRoutePinIdsForDisplay;
+  api.getRoutePinIdsForDisplay = group => { scans++; return ids(group); };
+  function verify(expected, groups) {
+    const render = {};
+    scans = 0;
+    for (let i = 0; i < 2; i++) {
+      const value = api.getRouteNumberDisplayForPin(' p ', render);
+      assert.deepEqual(value && { ...value }, expected);
+      assert.equal(api.getRouteNumberDisplayForPin('unknown', render), null);
+    }
+    assert.equal(scans, groups);
+  }
+  verify({ number: 2, color: 'red' }, 2);
+  first.pinIds.reverse();
+  first.color = 'green';
+  verify({ number: 1, color: 'green' }, 2);
+  first.showNumbers = false;
+  verify({ number: 1, color: 'blue' }, 1);
+  first.showNumbers = true;
+  api.state.routeVisibilityOverrides.a = false;
+  second.visible = false;
+  verify(null, 0);
+  api.state.routeVisibilityOverrides = { b: true };
+  api.state.shareManager = { previewing: true, routeTargets: [{ type: 'pin-route', id: 'b' }] };
+  verify({ number: 1, color: 'blue' }, 1);
+  api.state.shareManager.routeTargets = [{ type: 'gpx-route', id: 'b' }];
+  verify(null, 0);
 });

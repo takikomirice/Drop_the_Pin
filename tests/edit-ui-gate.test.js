@@ -1,11 +1,11 @@
+const { labelsIn, vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8');
 
 function assertIncludes(source, needle, message) {
@@ -51,8 +51,8 @@ test('canEdit and edit mode entry require an edit token', () => {
 
 test('readonly and invalid edit URL guidance exists without exposing editKey', () => {
   assertIncludes(indexHtml, 'id="readonly-banner"');
-  assertIncludes(indexHtml, '閲覧専用　編集するにはconfigシートの EDIT_URL から開いてください');
-  assertIncludes(indexHtml, '編集URLとして開かれていますが、編集キーが確認できません。configシートの EDIT_KEY とURLの editKey を確認してください。');
+  assertIncludes(labelsIn(indexHtml), '閲覧専用　編集するにはconfigシートの EDIT_URL から開いてください');
+  assertIncludes(labelsIn(indexHtml), '編集URLとして開かれていますが、編集キーが確認できません。configシートの EDIT_KEY とURLの editKey を確認してください。');
   assertIncludes(indexHtml, 'function isEditUrlRequested()');
   assert.equal(indexHtml.includes('editKey='), false);
 });
@@ -112,13 +112,26 @@ test('multi-photo launch and edit-mode exit have all production-import runtime g
   const launchBody = sourceFunctionBody(indexHtml, 'handleMultiPhotoButtonClick');
   assertIncludes(launchBody, 'canStartMultiPhotoImport()');
   const setEditModeBody = sourceFunctionBody(indexHtml, 'setEditMode');
-  assertIncludes(setEditModeBody, '完了またはキャンセル');
+  assertIncludes(labelsIn(setEditModeBody), '完了またはキャンセル');
   assertIncludes(setEditModeBody, 'isProductionImportBusy()');
-  assertIncludes(setEditModeBody, '進行中の取込');
+  assertIncludes(labelsIn(setEditModeBody), '進行中の取込');
+});
+
+test('viewer playback credentials stay in memory and out of the shared page', () => {
+  assertIncludes(indexHtml, "window.__VIEWER_AUDIO_TOKEN__ = <?!= JSON.stringify(viewerAudioToken || '') ?>;");
+  assert.equal(indexHtml.match(/__VIEWER_AUDIO_TOKEN__/g).length, 2);
+  assert.doesNotMatch(sharedHtml, /__VIEWER_AUDIO_TOKEN__|viewerAudioToken|getViewerPinAudioData/);
 });
 
 test('shared view remains read-only and independent from edit token injection', () => {
-  assertIncludes(sharedHtml, '共有ビューは読み取り専用。編集・追加・削除・D&D・ルート編集は持たない。');
+  assertIncludes(sharedHtml, 'data-i18n="shared.permissions"');
+  const pageLanguage = require('./shared-i18n-harness');
+  assert.equal(pageLanguage('shared', 'ja').t('shared.permissions'), 'ピンの追加・編集・削除はできません。');
+  assert.equal(pageLanguage('shared', 'en').t('shared.permissions'), 'You cannot add, edit or delete pins.');
+  assert.doesNotMatch(sharedHtml, /Sortable|draggable\s*=\s*["']?true|pin-add-btn|route-edit-overlay|edit-toggle/);
+  const calls = Array.from(sharedHtml.matchAll(/\bwithGAS\s*\(\s*['"]([^'"]+)['"]/g), match => match[1]);
+  assert.deepEqual(calls.sort(), ['getSharedPinAudioData', 'getSharedRoadRouteCache', 'getSharedViewData']);
+  assert.equal(sharedHtml.match(/\bwithGAS\s*\(/g).length, calls.length + 1, 'one definition and only literal calls');
   assertIncludes(sharedHtml, "withGAS('getSharedViewData', state.token)");
   assert.equal(sharedHtml.includes('__EDIT_TOKEN__'), false);
   assert.equal(sharedHtml.includes('withEditToken'), false);

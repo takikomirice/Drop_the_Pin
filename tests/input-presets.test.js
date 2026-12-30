@@ -146,9 +146,10 @@ function createHarness(options = {}) {
   });
 
   const spreadsheet = {
+    getSheets: () => Array.from(sheets.values()),
     getSheetByName(name) {
       audit.sheetLookups.push(name);
-      return sheets.get(name) || null;
+      return sheets.get(name) || (name === 'config' ? require('./legacy-access-fixture').legacyConfig() : null);
     },
     insertSheet(name) {
       audit.inserts.push(name);
@@ -168,12 +169,13 @@ function createHarness(options = {}) {
     }
   };
   const context = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getActiveSpreadsheet: () => spreadsheet,
       getUi: () => ({
-        ButtonSet: { OK: 'OK' },
+        Button: { YES: 'YES' }, ButtonSet: { OK: 'OK', YES_NO: 'YES_NO' },
         createMenu: () => ({ addItem() { return this; }, addToUi() {} }),
-        alert(...args) { audit.alerts.push(args); }
+        alert(...args) { audit.alerts.push(args); return 'YES'; }
       })
     },
     CacheService: { getScriptCache: () => ({ get: () => options.validToken === false ? null : '1', put() {} }) },
@@ -215,7 +217,7 @@ function validPreset(overrides = {}) {
 
 test('setupSheet creates input_presets with the fixed header', () => {
   const harness = createHarness({ sheets: {
-    map_info: [['タイムスタンプ', '', '', '', '', '', '', '', 'ID']],
+    map_info: [require('./audio-storage-harness').MAP_HEADERS],
     config: [['設定項目', '値', '説明'], ['EDIT_KEY', 'key', ''], ['WEB_APP_URL', '', ''], ['EDIT_URL', '', '']]
   } });
 
@@ -228,7 +230,7 @@ test('setupSheet creates input_presets with the fixed header', () => {
 
 test('setupSheet preserves existing input_presets rows', () => {
   const harness = createHarness({ sheets: {
-    map_info: [['タイムスタンプ', '', '', '', '', '', '', '', 'ID']],
+    map_info: [require('./audio-storage-harness').MAP_HEADERS],
     config: [['設定項目', '値', '説明'], ['EDIT_KEY', 'key', ''], ['WEB_APP_URL', '', ''], ['EDIT_URL', '', '']],
     input_presets: [HEADERS, presetRow()]
   } });
@@ -255,7 +257,7 @@ test('all input preset APIs require an edit token before Spreadsheet access', ()
     () => harness.api.deleteInputPreset({ presetId: 'preset-1' }),
     () => harness.api.updateInputPresetOrder({ presetIds: [] })
   ];
-  calls.forEach((call) => assert.throws(call, /編集権限/));
+  calls.forEach((call) => assert.throws(call, /EDIT_ACCESS_DENIED/));
   assert.deepEqual(harness.audit.sheetLookups, []);
 });
 
@@ -306,7 +308,7 @@ test('saveInputPreset updates an existing row while preserving createdAt and ord
 test('saveInputPreset rejects an unknown update ID without writes', () => {
   const harness = createHarness({ sheets: { input_presets: [HEADERS] } });
   const result = harness.api.saveInputPreset(token(validPreset({ presetId: 'missing' })));
-  assert.deepEqual(clone(result), { ok: false, error: 'プリセットが見つかりません。' });
+  assert.deepEqual(clone(result), { ok: false, errorCode: 'PRESET_NOT_FOUND', error: 'Preset not found.' });
   assert.deepEqual(harness.audit.writes, []);
 });
 
@@ -376,8 +378,7 @@ test('listInputPresets returns all normalized rows ordered by index, name, and I
   assert.deepEqual(Array.from(result.presets[1].tags), []);
   assert.equal(result.presets[2].color, null);
   const presetReads = harness.audit.reads.filter((read) => read.sheet === 'input_presets' && read.method === 'getValues');
-  assert.equal(presetReads.length, 1);
-  assert.equal(presetReads[0].numColumns, HEADERS.length);
+  assert.deepEqual(presetReads.map(r => [r.row, r.numColumns]), [[1, HEADERS.length], [2, HEADERS.length]]);
   assert.deepEqual(harness.audit.writes, []);
 });
 
@@ -391,7 +392,7 @@ test('deleteInputPreset rejects missing IDs and compacts order in one formula-pr
   const missingHarness = createHarness({ sheets: { input_presets: rows } });
   const missing = missingHarness.api.deleteInputPreset(token({ presetId: 'missing' }));
   assert.equal(missing.ok, false);
-  assert.match(missing.error, /見つかりません/);
+  assert.match(missing.error, /Preset not found/);
   assert.deepEqual(missingHarness.audit.writes, []);
 
   const harness = createHarness({ sheets: { input_presets: rows } });
@@ -424,7 +425,7 @@ test('updateInputPresetOrder validates a complete unique ID set before its singl
   assert.deepEqual(writes[0].values, [[1], [0]]);
 });
 
-test('mutations return the shared busy error without Spreadsheet access when the lock fails', () => {
+test('mutations return the shared busy error after access checks but before preset access when the lock fails', () => {
   const harness = createHarness({ lockAcquired: false, sheets: { input_presets: [HEADERS] } });
   const calls = [
     () => harness.api.saveInputPreset(token(validPreset())),
@@ -434,8 +435,8 @@ test('mutations return the shared busy error without Spreadsheet access when the
   calls.forEach((call) => {
     const result = call();
     assert.equal(result.ok, false);
-    assert.match(result.error, /別の更新処理/);
+    assert.match(result.error, /Another update is in progress/);
   });
-  assert.deepEqual(harness.audit.sheetLookups, []);
+  assert.deepEqual(harness.audit.sheetLookups, calls.flatMap(() => ['config', 'members']));
   assert.equal(harness.audit.lock.releases, 0);
 });

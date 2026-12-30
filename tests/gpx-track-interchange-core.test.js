@@ -107,10 +107,11 @@ function parseFixtureXml(source) {
 
 function loadCore(extra = {}) {
   const start = indexHtml.indexOf('const TrackGeometryCore =');
-  const end = indexHtml.indexOf('\n    const GeoJsonTrackImportUI =', start);
+  const end = indexHtml.indexOf('\n    function createTrackFileImportAdapter(', start);
   assert.notEqual(start, -1, 'Expected TrackGeometryCore');
   assert.notEqual(end, -1, 'Expected track core boundary');
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     PIN_COLORS: [{ hex: '#e53935' }, { hex: '#2196f3' }],
     Date,
     Math,
@@ -165,7 +166,7 @@ test('mixed prefixed GPX preserves root document order and ignores empty segment
   const result = parse(fixture('gpx-mixed.gpx'), { sourceName: '' });
   assert.deepEqual(plain(result.segments.map((segment) => segment.points[0].lat)), [30, 32, 33]);
   assert.equal(result.segments[1].points[0].time, '');
-  assert.equal(result.name, 'GPXトラック');
+  assert.equal(result.name, 'GPX track');
   assert.deepEqual(plain(result.warnings), [
     { code: 'GPX_WAYPOINTS_IGNORED', count: 1 },
     { code: 'GPX_EMPTY_SEGMENTS_IGNORED', count: 1 },
@@ -509,7 +510,7 @@ test('metadata priority uses direct children and enforces safe length boundaries
   assert.equal(parse('<gpx version="1.0"><name>Root</name><trk><name>Track</name><trkseg><trkpt lat="1" lon="2"/></trkseg></trk></gpx>').name, 'Root');
   assert.equal(parse('<gpx version="1.1"><rte><name>Route</name><rtept lat="1" lon="2"/></rte></gpx>').name, 'Route');
   assert.equal(parse('<gpx version="1.1"><trk><trkseg><trkpt lat="1" lon="2"/></trkseg></trk></gpx>', { sourceName: 'folder\\fallback.gpx' }).name, 'fallback');
-  assert.equal(parse('<gpx version="1.1"><trk><trkseg><trkpt lat="1" lon="2"/></trkseg></trk></gpx>', { sourceName: '' }).name, 'GPXトラック');
+  assert.equal(parse('<gpx version="1.1"><trk><trkseg><trkpt lat="1" lon="2"/></trkseg></trk></gpx>', { sourceName: '' }).name, 'GPX track');
   assert.equal(code(() => parse(`<gpx version="1.1"><metadata><name>${'a'.repeat(101)}</name></metadata><trk><trkseg><trkpt lat="1" lon="2"/></trkseg></trk></gpx>`)), 'GPX_METADATA_INVALID');
   assert.equal(code(() => parse(`<gpx version="1.1"><metadata><desc>${'a'.repeat(401)}</desc></metadata><trk><trkseg><trkpt lat="1" lon="2"/></trkseg></trk></gpx>`)), 'GPX_METADATA_INVALID');
 });
@@ -612,4 +613,16 @@ test('default parser uses browser DOMParser and invalid parser options stay safe
   assert.equal(calls, 1);
   assert.equal(code(() => loadCore().parse(fixture('gpx-route.gpx'), { sourceName: 'route.gpx' })), 'GPX_INVALID_XML');
   assert.equal(code(() => loadCore().parse(fixture('gpx-route.gpx'), { sourceName: 'route.gpx', parseXml: true })), 'GPX_INVALID_XML');
+});
+
+test('GPX produces identical route payloads with English, Japanese and no pack', () => {
+  function payloads(language) {
+    const core = loadCore({ DtpI18n: require('./import-i18n-harness')(language) });
+    const batch = core.buildDraftBatch(fixture('gpx-1.1-multisegment.gpx'), options({ sourceName: '観察.gpx' }));
+    return plain(core.toSavePayloads(batch));
+  }
+  const expected = payloads('en');
+  assert.equal(expected[0].sourceName, '観察.gpx');
+  assert.deepEqual(payloads('ja'), expected);
+  assert.deepEqual(payloads('none'), expected);
 });

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
+const { vm } = require('./index-language').indexLanguage('ja');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 
@@ -34,6 +34,7 @@ function createPendingHarness() {
     bulkDeletePending: false
   };
   const context = {
+    mapExperience: { selectedId() { return null; } },
     state,
     settingsSavePending: false,
     productionImportBusy: false,
@@ -110,7 +111,7 @@ function createTransitionHarness() {
     renderPins() {}, renderSidePanel() {}, renderRouteMapAddMode() {}, renderAccessMode() {},
     updateInputPresetManagerButton() {}, renderCsvInterchangeBusy() {}, renderGeoJsonInterchangeBusy() {},
     renderTrackImportBusy() {}, closeInputPresetManager() {},
-    closeRouteEditOverlay() {}, closeBulkRouteAdd() {}, closePinMenu() {}, closeShareQr() {},
+    closeRouteEditOverlay() {}, closePinMenu() {}, closeShareQr() {},
     closeShareDialog() {}, closeOverlay() {}, clearPlacement() {}, clearDuplicatePlacement() {},
     cancelRouteDockResize() {}, closeRouteAddMenu() {}, closeRouteTrackImportDialog() {},
     hideDeleteZone() {}, updateBulkBar() {}, showEditAccessNotice() {},

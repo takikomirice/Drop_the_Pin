@@ -1,9 +1,10 @@
+const { markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 const mainScriptStart = indexHtml.lastIndexOf('<script>', indexHtml.indexOf('const appStartupStartedAt'));
 const bodyMarkup = indexHtml.slice(indexHtml.indexOf('<body'), mainScriptStart)
@@ -63,7 +64,7 @@ test('operation labels use the approved add and import terminology without chara
 test('major desktop actions use an aria-hidden inline SVG followed by a visible label', () => {
   [
     'upload-submit', 'settings-save', 'input-preset-add', 'input-preset-save',
-    'edit-save', 'bulk-metadata-apply', 'bulk-route-add-apply',
+    'edit-save', 'bulk-metadata-apply',
     'delete-confirm', 'share-create-btn', 'csv-import-button', 'geojson-import-button',
     'gpx-track-import-button', 'geojson-track-import-button', 'import-preview-primary',
     'track-import-preview-save'

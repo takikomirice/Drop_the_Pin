@@ -2,10 +2,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { indexLanguage } = require('./index-language');
 const vm = require('node:vm');
 
 const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+const readme = fs.readFileSync(path.join(__dirname, '..', 'docs/guide.ja.md'), 'utf8');
 
 class FakeClassList {
   constructor() { this.values = new Set(); }
@@ -128,12 +129,13 @@ function loadUi() {
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#2196f3', label: '青' }],
     PIN_ICONS: [{ id: 'photo', label: '写真' }],
-    PIN_STATUSES: ['未対応'],
+    PIN_STATUSES: ['pending'],
     Date,
     Math,
     Map,
     Set
   };
+  context.DtpI18n = require('./import-i18n-harness')('ja');
   vm.createContext(context);
   vm.runInContext(
     `${indexHtml.slice(start, end)}\n`
@@ -211,7 +213,14 @@ test('fixed track-match panel is accessible and contains every required control'
   assert.match(indexHtml, /for="multi-photo-track-select"/);
   assert.match(indexHtml, /for="multi-photo-track-utc-offset"/);
   assert.match(indexHtml, /for="multi-photo-track-clock-correction"/);
-  assert.match(indexHtml, /候補のルート時刻は、このブラウザのローカル時刻で表示/);
+  for (const [language, help] of [
+    ['ja', '候補のルート時刻は、このブラウザのローカル時刻で表示します。'],
+    ['en', 'Candidate route times use this browser’s local time.']
+  ]) {
+    const html = indexLanguage(language).markup(indexHtml);
+    const field = html.match(/for="multi-photo-track-select"[\s\S]*?<\/select>\s*<div class="muted">([^<]+)</);
+    assert.equal(field[1], help);
+  }
   assert.match(readme, /候補に表示するトラック時刻は現在のブラウザのローカル時刻/);
 });
 

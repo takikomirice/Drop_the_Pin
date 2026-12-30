@@ -34,6 +34,7 @@ function rawIndexWithVendor(source = fixtureVendorSource) {
 function createServerHarness(options = {}) {
   const audit = { fileReads: [], tokenReads: 0 };
   const context = {
+    ...require('./legacy-access-fixture').legacyServices,
     console,
     CacheService: {
       getScriptCache() {
@@ -78,11 +79,11 @@ test('server removes the obsolete fragment include API', () => {
 test('audio vendor authentication happens before raw index is read', () => {
   const harness = createServerHarness({ indexContent: 'malformed private source' });
   assert.equal(typeof harness.api.getAudioVendorBundle, 'function');
-  assert.match(codeJs, /function\s+getAudioVendorBundle\s*\(payload\)\s*\{\s*assertEditToken_\(payload\);/);
-  assert.throws(() => harness.api.getAudioVendorBundle({}), /編集/);
+  assert.match(codeJs, /function\s+getAudioVendorBundle\s*\(payload\)\s*\{\s*requireAction_\('pin\.create', payload\);/);
+  assert.throws(() => harness.api.getAudioVendorBundle({}), /EDIT_ACCESS_DENIED/);
   assert.throws(
     () => harness.api.getAudioVendorBundle({ __editToken: 'invalid-token' }),
-    /編集/
+    /EDIT_ACCESS_DENIED/
   );
   assert.deepEqual(harness.audit.fileReads, []);
   assert.equal(harness.audit.tokenReads, 1);
@@ -144,14 +145,17 @@ test('editor fragment preserves the input, duration, selection, output and chann
     /bitrate:\s*192000/,
     /bitrateMode:\s*['"]constant['"]/,
     /numberOfChannels\s*>\s*2/,
-    /3チャンネル以上/,
-    /モノラルまたはステレオ/
+    /edit\.audio\.convertChannels/
   ]) assert.match(html, contract);
+  const warning = require('./shared-i18n-harness')('edit').t('edit.audio.convertChannels');
+  assert.match(warning, /3チャンネル以上/);
+  assert.match(warning, /モノラルまたはステレオ/);
 });
 
 test('editor hands a valid MP3 to its result handler without a download action', () => {
   const html = editorHtml();
-  assert.match(html, /この音声を使用/);
+  assert.match(html, /data-i18n="edit.audio.use">Use this audio/);
+  assert.equal(require('./shared-i18n-harness')('edit').t('edit.audio.use'), 'この音声を使用');
   assert.match(html, /function setResultHandler\s*\(/);
   assert.match(html, /resultHandler\s*\(copyResultMetadata\(resultMetadata\)\)/);
   assert.match(html, /resultBlob\s+instanceof\s+Blob|resultMetadata\.blob\s+instanceof\s+Blob/);
@@ -194,11 +198,14 @@ test('client vendor loader is singleton, authenticated, validated, retryable and
   }
   assert.match(indexHtml, /\.catch\(function\s*\([^)]*\)\s*\{[\s\S]*?audioVendorBundlePromise\s*=\s*null/);
 
-  const ready = indexHtml.indexOf('state.initializing = false;');
-  const warmup = indexHtml.indexOf('warmAudioVendorBundle();', ready);
-  assert.ok(ready >= 0 && warmup > ready, 'vendor warmup must start after the main UI becomes ready');
-  assert.doesNotMatch(indexHtml.slice(ready, warmup + 40), /await\s+(?:warmAudioVendorBundle|loadAudioVendorBundle)/);
+  const start = indexHtml.indexOf('async function initializeApp()');
+  const end = indexHtml.indexOf('initializeApp();', start);
+  assert.ok(start >= 0 && end > start);
+  const startup = indexHtml.slice(start, end);
+  assert.match(startup, /state\.initializing = false;/);
+  assert.doesNotMatch(startup, /(?:warm|load|get)AudioVendorBundle\s*\(/);
   assert.match(editorHtml(), /function init\s*\(\)\s*\{[\s\S]*?loadAudioVendorBundle\(\)\.catch/);
+  assert.match(editorHtml(), /await global\.loadAudioVendorBundle\(\)/);
 });
 
 test('client-facing audio editor copy does not expose private implementation details', () => {

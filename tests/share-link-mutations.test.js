@@ -66,7 +66,10 @@ function loadApi({ headers = LEGACY_HEADERS, dataRows = [], authorized = true, l
   };
   const spreadsheet = {
     getSheetByName(name) {
+      if (name === 'config') return require('./legacy-access-fixture').legacyConfig();
+      if (name === 'members') return null;
       assertLockHeld('getSheetByName');
+      audit.events.push('share-sheet');
       assert.equal(name, 'share_links');
       return sheet;
     }
@@ -96,18 +99,18 @@ function loadApi({ headers = LEGACY_HEADERS, dataRows = [], authorized = true, l
       })
     },
     LockService: { getScriptLock: () => lock },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => null }) },
     SpreadsheetApp: {
       getActiveSpreadsheet() {
         audit.events.push('spreadsheet');
         audit.spreadsheetAccesses += 1;
         assert.ok(audit.authChecks > 0, 'edit token must be checked before Spreadsheet access');
-        assertLockHeld('getActiveSpreadsheet');
         return spreadsheet;
       }
     }
   };
   vm.runInNewContext(`${codeJs}
-globalThis.__shareMutationApi = { setShareLinkEnabled, deleteShareLink, revokeShareLink };`, context);
+globalThis.__shareMutationApi = { setShareLinkEnabled, deleteShareLink };`, context);
   return { api: context.__shareMutationApi, audit, sheet };
 }
 
@@ -128,7 +131,7 @@ test('legacy headers enable and disable the requested link and maintain revokedA
   assert.equal(sheet.rows[1][LEGACY_HEADERS.indexOf('enabled')], true);
   assert.equal(sheet.rows[1][LEGACY_HEADERS.indexOf('revokedAt')], '');
 
-  assert.deepEqual(plain(api.revokeShareLink(authorized({ token: 'legacy-token' }))), { ok: true });
+  assert.deepEqual(plain(api.setShareLinkEnabled(authorized({ token: 'legacy-token', enabled: false }))), { ok: true });
   assert.equal(sheet.rows[1][LEGACY_HEADERS.indexOf('enabled')], false);
   assert.ok(Number.isFinite(Date.parse(sheet.rows[1][LEGACY_HEADERS.indexOf('revokedAt')])));
   assert.deepEqual(audit.writes.map(({ row, column }) => [row, column]), [[2, 6], [2, 7], [2, 6], [2, 7]]);
@@ -260,12 +263,12 @@ test('read, target lookup, update and delete run only while the mutation lock is
     assert.equal(audit.reads.every((entry) => entry.lockHeld), true);
     assert.equal(audit.writes.every((entry) => entry.lockHeld), true);
     assert.equal(audit.deletes.every((entry) => entry.lockHeld), true);
-    assert.equal(audit.events.indexOf('lock') < audit.events.indexOf('spreadsheet'), true);
+    assert.equal(audit.events.indexOf('lock') < audit.events.indexOf('share-sheet'), true);
     assert.equal(audit.events.at(-1), 'unlock');
   }
 });
 
-test('failed authorization and lock acquisition never access Spreadsheet or mutate rows', () => {
+test('failed authorization and lock acquisition never access share rows or mutate data', () => {
   const unauthorized = loadApi({
     dataRows: [shareRow(LEGACY_HEADERS, { token: 'target', enabled: true })],
     authorized: false,
@@ -273,7 +276,7 @@ test('failed authorization and lock acquisition never access Spreadsheet or muta
   });
   assert.throws(
     () => unauthorized.api.setShareLinkEnabled(authorized({ token: 'target', enabled: false })),
-    /編集権限/
+    /EDIT_ACCESS_DENIED/
   );
   assert.equal(unauthorized.audit.spreadsheetAccesses, 0);
   assert.equal(unauthorized.audit.lockAttempts, 0);
@@ -285,14 +288,18 @@ test('failed authorization and lock acquisition never access Spreadsheet or muta
   });
   const result = busy.api.deleteShareLink(authorized({ token: 'target' }));
   assert.equal(result.ok, false);
-  assert.equal(busy.audit.spreadsheetAccesses, 0);
+  assert.equal(busy.audit.spreadsheetAccesses, 1);
+  assert.equal(busy.audit.events.includes('share-sheet'), false);
   assert.deepEqual(busy.audit.deletes, []);
   assert.equal(busy.audit.lockReleases, 0);
 });
 
-test('revokeShareLink continues to delegate to setShareLinkEnabled', () => {
-  assert.match(
-    codeJs,
-    /function revokeShareLink\(data\)[\s\S]*?return setShareLinkEnabled\(\{ token: token, enabled: false, __editToken:/
-  );
+test('raw share tokens cannot disable or delete a link', () => {
+  const { api, audit } = loadApi({
+    dataRows: [shareRow(LEGACY_HEADERS, { token: 'target', enabled: true })]
+  });
+  assert.throws(() => api.setShareLinkEnabled('target'), /EDIT_ACCESS_DENIED/);
+  assert.throws(() => api.deleteShareLink('target'), /EDIT_ACCESS_DENIED/);
+  assert.equal(audit.spreadsheetAccesses, 0);
+  assert.equal(audit.lockAttempts, 0);
 });

@@ -1,9 +1,14 @@
-# Preserve the Pencil source exactly across platforms.
-design/pencil/*.pen -text
-
-# Keep deterministic audio vendor artifacts byte-identical on every platform.
+# Keep application sources and generated artifacts LF on every platform.
 .claspignore text eol=lf
+Code.js text eol=lf
+Ja.js text eol=lf
 index.html text eol=lf
 shared.html text eol=lf
+style.html text eol=lf
 vendor/*.txt text eol=lf
 src/map-experience.css text eol=lf
+src/pages/*.html text eol=lf
+src/client/*.html text eol=lf
+src/client/*.js text eol=lf
+src/i18n/*.json text eol=lf
+src/server/*.js text eol=lf

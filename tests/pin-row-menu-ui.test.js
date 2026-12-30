@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const importLanguage = require('./import-i18n-harness');
 
 const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 const css = indexHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
@@ -38,14 +39,16 @@ test('pin list builds sibling main and vertical-menu buttons without nested butt
 
 test('row menu button is accessible isolated from selection and excluded from drag', () => {
   const build = functionSource('buildListItem');
-  assert.match(build, /menuButton\.setAttribute\('aria-label', 'ピンのメニューを開く'\)/);
-  assert.match(build, /menuButton\.title = 'ピンのメニューを開く'/);
+  assert.match(build, /menuButton\.setAttribute\('aria-label', DtpI18n\.t\('import\.route\.menu'\)\)/);
+  assert.match(build, /menuButton\.title = DtpI18n\.t\('import\.route\.menu'\)/);
+  assert.equal(importLanguage('ja').t('import.route.menu'), 'ピンのメニューを開く');
+  assert.equal(importLanguage('en').t('import.route.menu'), 'Open pin menu');
   assert.match(build, /menuButton\.setAttribute\('aria-haspopup', 'menu'\)/);
   assert.match(build, /menuButton\.setAttribute\('aria-controls', 'pin-menu-overlay'\)/);
   assert.match(build, /menuButton\.draggable = false/);
   assert.match(build, /menuButton\.addEventListener\('pointerdown',[\s\S]*stopPropagation/);
   assert.match(build, /menuButton\.addEventListener\('click',[\s\S]*preventDefault[\s\S]*stopPropagation[\s\S]*options\.onMenu\(\)/);
-  assert.match(build, /if \(canEdit\(\) && options\.onMenu\)/);
+  assert.match(build, /if \(canEdit\(pin\) && options\.onMenu\)/);
   assert.match(css, /\.pin-row-menu-btn\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
   assert.match(css, /\.pin-row-menu-btn\s*\{[^}]*border:\s*0[^}]*background:\s*transparent/);
   assert.ok(
@@ -57,8 +60,10 @@ test('row menu button is accessible isolated from selection and excluded from dr
 
 test('row owns the frame hover and selection while drag handle is an isolated 44px control', () => {
   const build = functionSource('buildListItem');
-  assert.match(build, /dragHandle\.setAttribute\('aria-label', 'ピンを並べ替え'\)/);
-  assert.match(build, /dragHandle\.title = 'ピンを並べ替え'/);
+  assert.match(build, /dragHandle\.setAttribute\('aria-label', DtpI18n\.t\('import\.route\.reorder'\)\)/);
+  assert.match(build, /dragHandle\.title = DtpI18n\.t\('import\.route\.reorder'\)/);
+  assert.equal(importLanguage('ja').t('import.route.reorder'), 'ピンを並べ替え');
+  assert.equal(importLanguage('en').t('import.route.reorder'), 'Reorder pins');
   assert.doesNotMatch(build, /dragHandle\.draggable = true/);
   assert.doesNotMatch(build, /dragHandle\.addEventListener\('dragstart'/);
   assert.doesNotMatch(build, /dragHandle\.addEventListener\('dragend'/);
@@ -83,6 +88,10 @@ test('row menu click contextmenu and long press all reuse the existing callback'
 test('existing overlay keeps menu in viewport and restores explicit-button focus on Escape', () => {
   assert.match(css, /#pin-menu-overlay \.sheet-body\s*\{[^}]*width:\s*min\(360px,[^}]*max-height:\s*calc\(100dvh - 24px\)[^}]*overflow-y:\s*auto/);
   assert.match(functionSource('openOverlay'), /opener:\s*document\.activeElement/);
-  assert.match(functionSource('closeOverlay'), /restoreSurfaceFocus\(record && record\.opener\)/);
+  const close = functionSource('closeOverlay');
+  assert.match(close, /const opener = record && record\.opener;/);
+  assert.match(close, /else\s*\{\s*restoreSurfaceFocus\(opener\);/);
+  assert.match(close, /getCardElementByPinId\(CSS\.escape\(rowId\)\)/);
+  assert.match(close, /restoreSurfaceFocus\(row\?\.querySelector\(selector\)\)/);
   assert.match(functionSource('dismissOverlayById'), /id === 'pin-menu-overlay'\) return closePinMenu\(\)/);
 });

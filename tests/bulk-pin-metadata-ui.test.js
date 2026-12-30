@@ -1,9 +1,10 @@
+const { markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 const sharedHtml = fs.readFileSync(path.resolve(__dirname, '..', 'shared.html'), 'utf8');
 
 function functionBody(name) {
@@ -67,7 +68,7 @@ test('bulk metadata applies server updates only after success and leaves failure
   const merge = saveBody.indexOf('mergeBulkMetadataUpdates(result.updates');
   assert.ok(successCheck !== -1 && merge > successCheck);
   assert.match(saveBody, /renderPins\(\)/);
-  assert.match(saveBody, /renderSidePanel\(\)/);
+  assert.match(saveBody, /renderSidePanel\(renderPins\(\)\)/);
   assert.match(saveBody, /renderIconFilterUI\(\)/);
   assert.match(saveBody, /renderTagFilterUI\(\)/);
   assert.match(saveBody, /errorElement\.textContent/);

@@ -4,7 +4,8 @@ const path = require('node:path');
 const test = require('node:test');
 
 const sharedHtml = fs.readFileSync(path.resolve(__dirname, '..', 'shared.html'), 'utf8');
-const css = sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 const bodyMarkup = sharedHtml
   .slice(
     sharedHtml.indexOf('<body'),
@@ -119,9 +120,10 @@ test('shared light and dark themes expose the viewing token contract', () => {
 });
 
 test('topbar and search icon controls use decorative inline SVGs and 44px icon buttons', () => {
-  ['shared-help-open-btn', 'shared-theme-toggle', 'shared-panel-toggle', 'shared-search-toggle'].forEach((id) => {
+  ['shared-help-open-btn', 'theme-toggle', 'shared-panel-toggle', 'shared-search-toggle'].forEach((id) => {
     const markup = elementWithId(id);
-    assert.match(markup, /class="[^"]*shared-icon-btn[^"]*"/);
+    if (id === 'theme-toggle') assert.match(markup, /class="glass-theme"/);
+    else assert.match(markup, /class="[^"]*shared-icon-btn[^"]*"/);
     assert.match(markup, /aria-label="[^"]+"/);
     assert.match(markup, /title="[^"]+"/);
     assert.match(markup, /<svg\b[^>]*aria-hidden="true"/);
@@ -147,7 +149,8 @@ test('theme panel and search state updates preserve the inline SVG markup', () =
   assert.doesNotMatch(functionSource('setTheme'), /textContent/);
   assert.doesNotMatch(functionSource('renderSharedPanelUi'), /toggle\.textContent/);
   assert.doesNotMatch(functionSource('renderSharedSearchUi'), /searchToggle\.textContent/);
-  assert.match(functionSource('setTheme'), /setAttribute\('aria-label'/);
+  assert.match(functionSource('setTheme'), /name\(button, id\)/);
+  assert.match(functionSource('name'), /setAttribute\('aria-label'/);
   assert.match(functionSource('renderSharedPanelUi'), /setAttribute\('aria-expanded'/);
   assert.match(functionSource('renderSharedSearchUi'), /setAttribute\('aria-expanded'/);
 });
@@ -156,7 +159,7 @@ test('geocode results are native full-width buttons with an accessible combined 
   const renderer = functionSource('renderGeocodeResults');
   assert.match(renderer, /document\.createElement\('button'\)/);
   assert.match(renderer, /item\.type\s*=\s*'button'/);
-  assert.match(renderer, /item\.setAttribute\('aria-label',\s*name\s*\+\s*'[^']*'\s*\+\s*address\)/);
+  assert.match(renderer, /item\.setAttribute\('aria-label',\s*DtpI18n\.t\('shared\.place', \{ name, address \}\)\)/);
   assert.doesNotMatch(renderer, /item\.addEventListener\('keydown'/);
   assert.match(css, /\.geocode-result-item\s*\{[\s\S]*?width:\s*100%[\s\S]*?min-height:\s*44px[\s\S]*?text-align:\s*left/);
   assert.match(css, /#shared-search-input\s*\{[\s\S]*?min-width:\s*0/);
@@ -212,12 +215,13 @@ test('shared read-only IDs and event wiring remain present exactly once', () => 
   [
     'shared-topbar', 'shared-map', 'shared-map-search-bar', 'shared-search-input',
     'shared-search-toggle', 'shared-geocode-results', 'shared-list-panel', 'shared-route-list',
-    'shared-list', 'shared-help-overlay', 'shared-detail-overlay', 'shared-theme-toggle',
+    'shared-list', 'shared-help-overlay', 'shared-detail-overlay', 'theme-toggle',
     'shared-panel-toggle', 'shared-mobile-pins-tab', 'shared-mobile-routes-tab'
   ].forEach((id) => {
     assert.equal((bodyMarkup.match(new RegExp(`\\bid="${id}"`, 'g')) || []).length, 1, `#${id} changed`);
   });
-  ['shared-search-toggle', 'shared-theme-toggle', 'shared-panel-toggle', 'shared-mobile-pins-tab', 'shared-mobile-routes-tab'].forEach((id) => {
+  assert.match(sharedHtml, /querySelectorAll\('\.glass-theme'\)\.forEach\(button => button\.addEventListener\('click'/);
+  ['shared-search-toggle', 'shared-panel-toggle', 'shared-mobile-pins-tab', 'shared-mobile-routes-tab'].forEach((id) => {
     assert.match(sharedHtml, new RegExp(`getElementById\\('${id}'\\)\\.addEventListener\\('click'`));
   });
   assert.doesNotMatch(sharedHtml, /shared-(?:edit|delete|save|import|preset|bulk)-/);

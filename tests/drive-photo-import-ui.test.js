@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const { indexLanguage } = require('./index-language');
 const vm = require('node:vm');
 const {
   loadDriveClientModules, plain, descriptor, fileResponse
@@ -13,8 +14,7 @@ const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8');
 
 const DRIVE_IDS = [
   'drive-photo-import-overlay', 'drive-photo-import-title',
-  'drive-photo-import-folder-name',
-  'drive-photo-import-parent', 'drive-photo-import-folder-list',
+  'drive-photo-import-source-name', 'drive-photo-import-limit-status',
   'drive-photo-import-photo-list', 'drive-photo-import-unsupported-count',
   'drive-photo-import-photo-count', 'drive-photo-import-photo-empty',
   'drive-photo-import-hide-imported',
@@ -68,12 +68,12 @@ function createDocument() {
 function folderResponse(overrides = {}) {
   return {
     ok: true,
-    folder: { id: 'root_AAAAAAAAAAA', name: 'Root', isRoot: true },
+    folder: { id: '', name: '取込Inbox', isRoot: true },
     parent: null,
-    folders: [{ id: 'child_AAAAAAAAAA', name: 'Child' }],
+    folders: [],
     photos: [descriptor()],
     ignoredUnsupportedFileCount: 0,
-    counts: { folders: 1, photos: 1 },
+    counts: { folders: 0, photos: 1 },
     ...overrides
   };
 }
@@ -125,17 +125,30 @@ function createPicker(overrides = {}) {
 }
 
 test('production exposes separate local and Drive entries with an accessible source picker only in edit UI', () => {
-  assert.match(indexHtml, /id="multi-photo-button"[\s\S]*?add-menu-choice-title">端末から写真を取込</);
-  assert.match(indexHtml, /id="drive-photo-import-button"[\s\S]*?add-menu-choice-title">Driveから写真を取込</);
+  for (const [language, local, drive, heading, notice, load] of [
+    ['ja', '端末から写真を取込', 'Driveから写真を取込', '取込待ちの写真',
+      '登録成功後、表示用の管理JPEGを作成し、元写真はoriginalフォルダへ移動します。元写真自体は削除・変換しません。',
+      '選択した写真を読み込む（2枚）'],
+    ['en', 'Import photos from device', 'Import photos from Drive', 'Photos awaiting import',
+      'After registration, a JPEG is created for display and the original moves to the original folder without deletion or conversion.',
+      'Load 2 photos']
+  ]) {
+    const { markup, DtpI18n } = indexLanguage(language);
+    const html = markup(indexHtml);
+    const deviceButton = html.match(/id="multi-photo-button"[\s\S]*?<\/button>/)[0];
+    const driveButton = html.match(/id="drive-photo-import-button"[\s\S]*?<\/button>/)[0];
+    assert.ok(deviceButton.includes('<span class="add-menu-choice-title">' + local + '</span>'));
+    assert.ok(driveButton.includes('<span class="add-menu-choice-title">' + drive + '</span>'));
+    assert.equal(html.match(/id="drive-photo-import-storage-note"[^>]*>([^<]+)/)[1], notice);
+    assert.equal(html.match(/id="drive-photo-import-photo-heading"[^>]*>([^<]+)/)[1], heading);
+    assert.doesNotMatch(html, /管理用コピーの保存先|managed copy destination|同意して確認へ進む|agree and continue/i);
+    assert.equal(DtpI18n.t('import.drive.load', { count: 2 }), load);
+  }
   assert.match(indexHtml, /body:not\(\.has-edit-token\)[^}]*#drive-photo-import-button/);
   assert.match(indexHtml, /body:not\(\.edit-mode\)[^}]*#drive-photo-import-button/);
   DRIVE_IDS.forEach((id) => assert.match(indexHtml, new RegExp(`id=["']${id}["']`), id));
-  assert.match(indexHtml, /登録成功後、表示用の管理JPEGを作成し、元写真はoriginalフォルダへ移動します。元写真自体は削除・変換しません。/);
-  assert.match(indexHtml, /取込待ちのフォルダ/);
-  assert.doesNotMatch(indexHtml, /管理用コピーの保存先/);
-  assert.match(indexHtml, /選択した写真を読み込む/);
+  assert.match(indexHtml, /DtpI18n\.t\('import\.drive\.load'/);
   assert.doesNotMatch(indexHtml, /drive-photo-import-consent/);
-  assert.doesNotMatch(indexHtml, /同意して確認へ進む/);
   assert.match(indexHtml, /id="drive-photo-import-title"[^>]*tabindex="-1"/);
   assert.match(indexHtml, /id="import-preview-title"[^>]*tabindex="-1"/);
   const controllerStart = indexHtml.indexOf('const drivePhotoImportController = DrivePhotoImportUI.create');
@@ -185,20 +198,27 @@ test('production Drive environment preserves the browser receiver for atob', () 
   assert.equal(browserContext.decoded, '\x01\x02\x03');
 });
 
-test('folder response is adopted only after validation and names render as text nodes without IDs', async () => {
+test('the authenticated Inbox is the only source and has no folder navigation API', async () => {
+  const picker = createPicker();
+  assert.equal(await picker.controller.open(), true);
+  assert.deepEqual(plain(picker.calls), [
+    ['open'], ['listDrivePhotoImportFolder', { folderId: '', __editToken: 'send-only-token' }]
+  ]);
+  assert.equal(picker.documentApi.getElementById('drive-photo-import-source-name').textContent, '取込Inbox');
+  assert.equal('navigate' in picker.controller, false);
+  assert.equal('parent' in picker.state, false);
+  assert.equal('folders' in picker.state, false);
+});
+
+test('Inbox and photo names render as text nodes without IDs', async () => {
   const hostile = folderResponse({
-    folder: { id: 'root_AAAAAAAAAAA', name: '<img src=x onerror=1>', isRoot: true },
-    folders: [{ id: 'child_AAAAAAAAAA', name: '<b>folder</b>' }],
+    folder: { id: '', name: '<img src=x onerror=1>', isRoot: true },
     photos: [descriptor({ name: '<svg onload=1>.jpg' })]
   });
   const picker = createPicker({ callGAS: async () => hostile });
-  await picker.controller.open();
-  assert.equal(picker.state.folder.name, '<img src=x onerror=1>');
-  assert.equal(picker.documentApi.getElementById('drive-photo-import-folder-name').textContent,
+  assert.equal(await picker.controller.open(), true);
+  assert.equal(picker.documentApi.getElementById('drive-photo-import-source-name').textContent,
     '<img src=x onerror=1>');
-  const folderButton = picker.documentApi.getElementById('drive-photo-import-folder-list').children[0];
-  assert.equal(folderButton.children.some((child) => child.textContent === '<b>folder</b>'), true);
-  assert.equal(folderButton.children.some((child) => child.textContent === 'child_AAAAAAAAAA'), false);
   const photoRow = picker.documentApi.getElementById('drive-photo-import-photo-list').children[0];
   assert.equal(photoRow.children.some((child) => child.textContent === '<svg onload=1>.jpg'), true);
 });
@@ -210,7 +230,7 @@ test('imported filter defaults to all photos, badges imported photos, and select
     descriptor({ id: 'photo_done_BBBBBBB', name: 'done-2.jpg', imported: true })
   ];
   const picker = createPicker({
-    callGAS: async () => folderResponse({ photos, counts: { folders: 1, photos: 3 } })
+    callGAS: async () => folderResponse({ photos, counts: { folders: 0, photos: 3 } })
   });
   await picker.controller.open();
   const list = picker.documentApi.getElementById('drive-photo-import-photo-list');
@@ -238,22 +258,12 @@ test('imported filter defaults to all photos, badges imported photos, and select
   assert.equal(renderedText.includes(photos[1].id), false);
 });
 
-test('imported filter survives folder navigation and resets after closing the picker', async () => {
-  const picker = createPicker({
-    callGAS: async (_method, payload) => payload.folderId
-      ? folderResponse({
-        folder: { id: 'child_AAAAAAAAAA', name: 'Child', isRoot: false },
-        parent: { id: 'root_AAAAAAAAAAA', name: 'Root' },
-        folders: [], photos: [descriptor({ id: 'child_photo_AAAAA', imported: true })],
-        counts: { folders: 0, photos: 1 }
-      })
-      : folderResponse()
-  });
+test('imported filter resets after closing the picker', async () => {
+  const picker = createPicker();
   await picker.controller.open();
   const filter = picker.documentApi.getElementById('drive-photo-import-hide-imported');
   filter.checked = true;
   filter.listeners.change();
-  await picker.controller.navigate('child_AAAAAAAAAA');
   assert.equal(picker.state.hideImported, true);
   assert.equal(filter.checked, true);
   picker.controller.cancel();
@@ -262,25 +272,21 @@ test('imported filter survives folder navigation and resets after closing the pi
   assert.equal(filter.checked, false);
 });
 
-test('validated Drive root id survives navigation while the current source folder changes', async () => {
+test('a legacy hierarchy is rejected without offering any photos or issuing another request', async () => {
+  let calls = 0;
   const picker = createPicker({
-    callGAS: async (_method, payload) => payload.folderId
-      ? folderResponse({
-        folder: { id: 'child_AAAAAAAAAA', name: 'Child', isRoot: false },
-        parent: { id: 'root_AAAAAAAAAAA', name: 'Root' },
-        folders: [], photos: [descriptor({ id: 'child_photo_AAAAA' })],
-        counts: { folders: 0, photos: 1 }
-      })
-      : folderResponse()
+    callGAS: async () => {
+      calls += 1;
+      return folderResponse({
+        folders: [{ id: 'child_AAAAAAAAAA', name: 'Child' }], counts: { folders: 1, photos: 1 }
+      });
+    }
   });
-
-  await picker.controller.open();
-  assert.equal(picker.state.rootFolderId, 'root_AAAAAAAAAAA');
-  assert.equal(picker.state.sourceFolderId, 'root_AAAAAAAAAAA');
-
-  await picker.controller.navigate('child_AAAAAAAAAA');
-  assert.equal(picker.state.sourceFolderId, 'child_AAAAAAAAAA');
-  assert.equal(picker.state.rootFolderId, 'root_AAAAAAAAAAA');
+  assert.equal(await picker.controller.open(), false);
+  assert.equal(picker.state.errorCode, 'DRIVE_IMPORT_RESPONSE_INVALID');
+  assert.equal(picker.state.photos.length, 0);
+  assert.equal(picker.documentApi.getElementById('drive-photo-import-confirm').disabled, true);
+  assert.equal(calls, 1);
 });
 
 test('selection is list ordered, permits one and twenty, and rejects the 21st and 100MB overflow atomically', async () => {
@@ -290,7 +296,7 @@ test('selection is list ordered, permits one and twenty, and rejects the 21st an
     sizeBytes: index < 20 ? 1024 : 1
   }));
   const picker = createPicker({
-    callGAS: async () => folderResponse({ photos, counts: { folders: 1, photos: 21 } })
+    callGAS: async () => folderResponse({ photos, counts: { folders: 0, photos: 21 } })
   });
   await picker.controller.open();
   picker.controller.toggle(photos[2].id, true);
@@ -307,7 +313,7 @@ test('selection is list ordered, permits one and twenty, and rejects the 21st an
     name: `large-${index}.jpg`, sizeBytes: 15 * 1024 * 1024
   }));
   const largePicker = createPicker({
-    callGAS: async () => folderResponse({ photos: large, counts: { folders: 1, photos: 7 } })
+    callGAS: async () => folderResponse({ photos: large, counts: { folders: 0, photos: 7 } })
   });
   await largePicker.controller.open();
   large.slice(0, 6).forEach((photo) => largePicker.controller.toggle(photo.id, true));
@@ -335,80 +341,81 @@ test('existing-pin attach mode accepts exactly one Drive photo without partial m
   assert.deepEqual(plain(picker.state.selectedIds), [first.id]);
 });
 
-test('select all is atomic, clear uses a null-prototype map, and navigation clears visible selection', async () => {
+test('select all is atomic and clearing resets visible selection and its null-prototype map', async () => {
   const photos = Array.from({ length: 20 }, (_, index) => descriptor({
     id: `photo_${String(index).padStart(12, '0')}`,
     name: `${index}.jpg`, sizeBytes: 5 * 1024 * 1024
   }));
   const picker = createPicker({
-    callGAS: async (_method, payload) => payload.folderId
-      ? folderResponse({
-        folder: { id: 'child_AAAAAAAAAA', name: 'Child', isRoot: false },
-        parent: { id: 'root_AAAAAAAAAAA', name: 'Root' }, folders: [], photos: [],
-        counts: { folders: 0, photos: 0 }
-      })
-      : folderResponse({ photos, counts: { folders: 1, photos: 20 } })
+    callGAS: async () => folderResponse({ photos, counts: { folders: 0, photos: 20 } })
   });
   await picker.controller.open();
   assert.equal(picker.controller.selectAll(), true);
   assert.equal(picker.state.selectedIds.length, 20);
   picker.controller.clearSelection();
   assert.equal(Object.getPrototypeOf(picker.state.selectedById), null);
-  picker.controller.toggle(photos[0].id, true);
-  await picker.controller.navigate('child_AAAAAAAAAA');
   assert.equal(picker.state.selectedIds.length, 0);
-  assert.match(picker.state.statusMessage, /選択を解除/);
-  assert.equal(picker.state.sourceFolderId, 'child_AAAAAAAAAA');
+  assert.equal(picker.documentApi.getElementById('drive-photo-import-confirm').disabled, true);
 });
 
-test('failed all-select preserves the prior selection and current folder failure preserves the validated listing', async () => {
+test('failed select all preserves the prior selection and validated listing', async () => {
   const photos = Array.from({ length: 21 }, (_, index) => descriptor({
     id: `photo_${String(index).padStart(12, '0')}`,
     name: `${index}.jpg`, sizeBytes: 1024
   }));
-  let calls = 0;
   const picker = createPicker({
-    callGAS: async () => {
-      calls += 1;
-      if (calls === 1) return folderResponse({ photos, counts: { folders: 1, photos: 21 } });
-      throw Object.assign(new Error('private Drive detail'), { code: 'DRIVE_IMPORT_FOLDER_NOT_FOUND' });
-    }
+    callGAS: async () => folderResponse({ photos, counts: { folders: 0, photos: 21 } })
   });
   await picker.controller.open();
   picker.controller.toggle(photos[3].id, true);
-  assert.equal(picker.controller.selectAll(), false);
-  assert.deepEqual(plain(picker.state.selectedIds), [photos[3].id]);
-  const previousFolder = picker.state.folder;
-  const previousFolders = picker.state.folders;
   const previousPhotos = picker.state.photos;
-  assert.equal(await picker.controller.navigate('child_AAAAAAAAAA'), false);
-  assert.equal(picker.state.folder, previousFolder);
-  assert.equal(picker.state.folders, previousFolders);
+  assert.equal(picker.controller.selectAll(), false);
   assert.equal(picker.state.photos, previousPhotos);
   assert.deepEqual(plain(picker.state.selectedIds), [photos[3].id]);
-  assert.equal(picker.state.errorCode, 'DRIVE_IMPORT_FOLDER_NOT_FOUND');
-  assert.equal(picker.documentApi.activeElement,
-    picker.documentApi.getElementById('drive-photo-import-error'));
+  assert.equal(picker.state.errorCode, 'DRIVE_IMPORT_SELECTION_LIMIT_EXCEEDED');
 });
 
-test('newer navigation supersedes an in-flight request and only the adopted folder clears selection', async () => {
-  const rootRequest = deferred();
-  const childRequest = deferred();
+test('Inbox failure, cancellation and retry use a fresh token and never report stale selections', async () => {
+  const first = deferred();
+  const requests = [];
+  let token = 0;
   const picker = createPicker({
-    callGAS: (_method, payload) => payload.folderId ? childRequest.promise : rootRequest.promise
+    withEditToken: (payload) => ({ ...payload, __editToken: 'token-' + ++token }),
+    callGAS: (_method, payload) => {
+      requests.push(payload);
+      return requests.length === 1 ? first.promise : folderResponse();
+    }
   });
   const opening = picker.controller.open();
-  const navigating = picker.controller.navigate('child_AAAAAAAAAA');
-  rootRequest.resolve(folderResponse());
-  await opening;
-  childRequest.resolve(folderResponse({
-    folder: { id: 'child_AAAAAAAAAA', name: 'Child', isRoot: false },
-    parent: { id: 'root_AAAAAAAAAAA', name: 'Root' },
-    folders: [], photos: [], counts: { folders: 0, photos: 0 }
-  }));
-  assert.equal(await navigating, true);
-  assert.equal(picker.state.folder.id, 'child_AAAAAAAAAA');
-  assert.equal(picker.state.errorCode, '');
+  const get = (id) => picker.documentApi.getElementById('drive-photo-import-' + id);
+  assert.equal(get('status').textContent, 'Driveを確認中...');
+  assert.equal(get('photo-empty').hidden, true);
+  assert.equal(get('select-all').disabled, true);
+  first.resolve({ ok: false, errorCode: 'DRIVE_IMPORT_FOLDER_READ_FAILED', message: 'private detail' });
+  assert.equal(await opening, false);
+  assert.equal(picker.documentApi.activeElement, get('error'));
+  assert.match(get('error').textContent, /もう一度開いてください/);
+  assert.equal(get('status').textContent, '');
+  assert.equal(get('photo-empty').hidden, true);
+  assert.equal(picker.controller.cancel(), true);
+  assert.deepEqual(picker.calls.slice(-2), [['close'], ['return', undefined]]);
+  assert.equal(await picker.controller.open(), true);
+  assert.deepEqual(plain(requests), [
+    { folderId: '', __editToken: 'token-1' }, { folderId: '', __editToken: 'token-2' }
+  ]);
+  assert.equal(get('error').textContent, '');
+  assert.equal(picker.controller.selectAll(), true);
+  assert.equal(get('confirm').disabled, false);
+});
+
+test('a validated empty Inbox shows the empty message without an error', async () => {
+  const picker = createPicker({
+    callGAS: async () => folderResponse({ photos: [], counts: { folders: 0, photos: 0 } })
+  });
+  assert.equal(await picker.controller.open(), true);
+  assert.equal(picker.documentApi.getElementById('drive-photo-import-photo-empty').hidden, false);
+  assert.equal(picker.documentApi.getElementById('drive-photo-import-error').textContent, '');
+  assert.equal(picker.documentApi.getElementById('drive-photo-import-confirm').disabled, true);
 });
 
 test('checkbox rerender restores keyboard focus to the same photo control', async () => {
@@ -435,14 +442,14 @@ test('close and reopen ignore stale folder success and stale errors without repl
   picker.controller.cancel();
   const newOpen = picker.controller.open();
   newRequest.resolve(folderResponse({
-    folder: { id: 'newroot_AAAAAAAAAA', name: 'New root', isRoot: true }
+    photos: [descriptor({ name: 'new.jpg' })]
   }));
   await newOpen;
   oldRequest.resolve(folderResponse({
-    folder: { id: 'oldroot_AAAAAAAAAA', name: 'Old root', isRoot: true }
+    photos: [descriptor({ name: 'old.jpg' })]
   }));
   await oldOpen;
-  assert.equal(picker.state.folder.name, 'New root');
+  assert.equal(picker.state.photos[0].name, 'new.jpg');
   assert.equal(picker.state.errorCode, '');
 
   const staleFailure = deferred();
@@ -459,7 +466,7 @@ test('close and reopen ignore stale folder success and stale errors without repl
   staleFailure.reject(Object.assign(new Error('private server detail'), { code: 'DRIVE_IMPORT_ACCESS_DENIED' }));
   await staleOpen;
   assert.equal(other.state.errorCode, '');
-  assert.equal(other.state.folder.name, 'Root');
+  assert.equal(other.state.photos[0].name, 'photo.jpg');
 });
 
 test('selection confirmation starts the loader directly and blocks a double confirmation', async () => {
@@ -499,17 +506,22 @@ test('Drive cancel closes the picker before returning to photo source selection'
   ]);
 });
 
-test('Drive read failure keeps picker and selection open without returning to another screen', async () => {
+test('Drive read failure keeps the selection and permits retry without reopening the picker', async () => {
+  let attempts = 0;
   const readError = Object.assign(new Error('private read detail'), {
     code: 'DRIVE_IMPORT_FILE_TYPE_UNSUPPORTED'
   });
   const picker = createPicker({
     loaderApi: { create() {
       return {
-        start: async () => { throw readError; },
+        async start(selection) {
+          if (++attempts === 1) throw readError;
+          return selection.map((photo) => ({ name: photo.name }));
+        },
         cancel() {}, release() {}, isRunning() { return false; }
       };
-    } }
+    } },
+    onFilesReady: async () => ({ id: 'job' })
   });
   await picker.controller.open();
   picker.controller.toggle('photo_AAAAAAAAAAA', true);
@@ -521,6 +533,9 @@ test('Drive read failure keeps picker and selection open without returning to an
   assert.deepEqual(plain(picker.state.selectedIds), ['photo_AAAAAAAAAAA']);
   assert.equal(picker.calls.filter(([name]) => name === 'close').length, 0);
   assert.equal(picker.calls.filter(([name]) => name === 'return').length, 0);
+  assert.equal(await picker.controller.confirm(), true);
+  assert.equal(attempts, 2);
+  assert.equal(picker.calls.filter(([name]) => name === 'listDrivePhotoImportFolder').length, 1);
 });
 
 test('Drive response failure keeps selection and renders only its safe diagnostic stage', async () => {

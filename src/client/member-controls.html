@@ -1,0 +1,21 @@
+  <template id="member-template">
+    <dialog id="member-dialog" class="sheet-overlay open" aria-modal="true" aria-labelledby="member-heading">
+      <div class="sheet-body workbench-sheet">
+        <header class="workbench-header">
+          <button id="member-back" class="ghost-btn icon-btn" type="button" data-i18n-aria-label="view.back" hidden>
+            <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
+          </button>
+          <h2 id="member-heading" class="sheet-title" tabindex="-1"></h2>
+          <button id="member-close" class="ghost-btn icon-btn workbench-close" type="button" data-i18n-aria-label="view.close">
+            <svg class="action-icon action-icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </header>
+        <p id="member-status" role="status" tabindex="-1"></p>
+        <fieldset id="member-content">
+          <div class="workbench-content settings-list"></div>
+          <footer class="workbench-footer"></footer>
+        </fieldset>
+      </div>
+    </dialog>
+  </template>
+  <p id="member-access-error" role="alert" hidden></p>

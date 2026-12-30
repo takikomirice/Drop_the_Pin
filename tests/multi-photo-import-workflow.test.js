@@ -19,6 +19,7 @@ function loadWorkflow() {
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     console,
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
     PIN_COLORS: [{ hex: '#e53935' }],

@@ -59,7 +59,7 @@ function createHarness() {
     window: { Sortable },
     Sortable,
     console,
-    canEdit: () => true,
+    canManageMap: () => true, canEdit: () => true,
     canSortRoutePins: () => true,
     canSortRouteGroups: () => true,
     renderRoutePanel() {},

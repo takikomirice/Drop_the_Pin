@@ -6,24 +6,60 @@ function plain(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-test('root containment helper still rejects outside, cycles, trash, and parent failures', () => {
+test('folder navigation requires an edit token and uses the requested folder ID', () => {
   const harness = createHarness();
-  const folderA = harness.addFolder('folder_AAAAAAAAAA', 'Folder A', [harness.rootId]);
-  const nested = harness.addFolder('folder_BBBBBBBBBB', 'Nested', [folderA.getId()]);
+  const folderId = 'child_AAAAAAAAAAA';
+  harness.addFolder(folderId, 'Child', [harness.rootId]);
+  assert.throws(() => harness.api.navigateToFolder(folderId), /EDIT_ACCESS_DENIED/);
+  assert.throws(() => harness.api.navigateToFolder({ folderId }), /EDIT_ACCESS_DENIED/);
+  assert.deepEqual(harness.audit.folderReads, []);
+
+  const result = harness.api.navigateToFolder(harness.tokenPayload({ folderId }));
+  assert.deepEqual(plain(result), {
+    items: [], folderId, folderName: 'Child',
+    folderUrl: 'https://drive.google.com/drive/folders/' + folderId
+  });
+  assert.deepEqual(harness.audit.folderReads, [folderId]);
+  assert.deepEqual(harness.audit.writes, []);
+});
+
+test('photo import exposes only the Inbox API without ancestor traversal exports', () => {
+  const api = require('../Code.js');
+  assert.equal(typeof api.listDrivePhotoImportFolder, 'function');
+  assert.equal(typeof api.readDrivePhotoImportFile, 'function');
+  assert.equal(Object.hasOwn(api, 'isDriveFolderWithinRoot_'), false);
+  assert.equal(Object.hasOwn(api, 'isDriveFileWithinRoot_'), false);
+});
+
+test('Inbox reads reject non-direct, ambiguous and unverifiable parents before reading bytes', () => {
+  const harness = createHarness();
+  assert.equal(harness.api.ensureMediaDriveStructure(harness.tokenPayload({})).ok, true);
+  harness.audit.writes.length = 0;
+  const child = harness.addFolder('folder_AAAAAAAAAA', 'Child', [harness.rootId]);
   const outside = harness.addFolder('outside_AAAAAAAAA', 'Outside');
   const cycleA = harness.addFolder('cycle_AAAAAAAAAAA', 'Cycle A', ['cycle_BBBBBBBBBBB']);
   harness.addFolder('cycle_BBBBBBBBBBB', 'Cycle B', [cycleA.getId()]);
-  const broken = harness.addFolder('broken_AAAAAAAAAA', 'Broken', [harness.rootId], { parentError: true });
-  const insideFile = harness.addFile('file_inside_AAAAAA', 'inside.jpg', 'image/jpeg', [1], [nested.getId()]);
-  const outsideFile = harness.addFile('file_outside_AAAAA', 'outside.jpg', 'image/jpeg', [1], [outside.getId()]);
-
-  assert.equal(harness.api.isDriveFolderWithinRoot_(harness.folders.get(harness.rootId), harness.rootId), true);
-  assert.equal(harness.api.isDriveFolderWithinRoot_(nested, harness.rootId), true);
-  assert.equal(harness.api.isDriveFolderWithinRoot_(outside, harness.rootId), false);
-  assert.equal(harness.api.isDriveFolderWithinRoot_(cycleA, harness.rootId), false);
-  assert.equal(harness.api.isDriveFolderWithinRoot_(broken, harness.rootId), false);
-  assert.equal(harness.api.isDriveFileWithinRoot_(insideFile, harness.rootId), true);
-  assert.equal(harness.api.isDriveFileWithinRoot_(outsideFile, harness.rootId), false);
+  for (const [fileId, parents] of [
+    ['nested_photo_AAAA', [child.getId()]],
+    ['outside_photo_AAA', [outside.getId()]],
+    ['cyclic_photo_AAAA', [cycleA.getId()]],
+    ['multiple_photo_AA', [harness.rootId, outside.getId()]],
+    ['orphan_photo_AAAA', []]
+  ]) {
+    harness.addFile(fileId, 'photo.jpg', 'image/jpeg', [1], parents);
+    assert.equal(harness.api.readDrivePhotoImportFile(
+      harness.tokenPayload({ fileId })
+    ).errorCode, 'DRIVE_IMPORT_FILE_OUTSIDE_ROOT', fileId);
+  }
+  harness.addFile('broken_photo_AAAA', 'photo.jpg', 'image/jpeg', [1], [harness.rootId],
+    { parentError: true });
+  const broken = harness.api.readDrivePhotoImportFile(
+    harness.tokenPayload({ fileId: 'broken_photo_AAAA' })
+  );
+  assert.equal(broken.errorCode, 'DRIVE_IMPORT_FILE_READ_FAILED');
+  assert.doesNotMatch(JSON.stringify(broken), /private|broken_photo/);
+  assert.equal(harness.audit.blobReads, 0);
+  assert.deepEqual(harness.audit.writes, []);
 });
 
 test('root-only photo wrapper validates IDs before Drive access and rejects every non-root value', () => {

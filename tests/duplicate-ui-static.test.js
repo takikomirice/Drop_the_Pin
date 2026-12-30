@@ -1,10 +1,11 @@
+const { labelsIn, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
-const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.join(root, 'index.html'), 'utf8'));
 const sharedHtml = fs.readFileSync(path.join(root, 'shared.html'), 'utf8');
 
 function assertIncludes(source, text) {
@@ -60,8 +61,8 @@ test('index calls duplicatePin for unplaced same point and paste flows', () => {
   assertIncludes(indexHtml, "'point'");
   assertIncludes(indexHtml, "beginDuplicatePlacement(pin.id, 'menu')");
   assertIncludes(indexHtml, "beginDuplicatePlacement(pin.id, 'paste')");
-  assertIncludes(indexHtml, '複製先の場所を地図上で選んでください');
-  assertIncludes(indexHtml, '貼り付ける場所を地図上でクリックしてください');
-  assertIncludes(indexHtml, '複製は1件ずつ行ってください');
-  assertIncludes(indexHtml, 'コピー元のピンが見つかりません');
+  assertIncludes(labelsIn(indexHtml), '複製先の場所を地図上で選んでください');
+  assertIncludes(labelsIn(indexHtml), '貼り付ける場所を地図上でクリックしてください');
+  assertIncludes(labelsIn(indexHtml), '複製は1件ずつ行ってください');
+  assertIncludes(labelsIn(indexHtml), 'コピー元のピンが見つかりません');
 });

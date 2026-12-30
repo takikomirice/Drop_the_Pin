@@ -4,7 +4,8 @@ const path = require('node:path');
 const test = require('node:test');
 
 const sharedHtml = fs.readFileSync(path.resolve(__dirname, '..', 'shared.html'), 'utf8');
-const css = sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'style.html'), 'utf8')
+  + sharedHtml.match(/<style>([\s\S]*?)<\/style>/)[1];
 const mainScriptStart = sharedHtml.lastIndexOf('<script>', sharedHtml.indexOf('const SHARED_DEFAULT_COLOR'));
 const bodyMarkup = sharedHtml.slice(sharedHtml.indexOf('<body'), mainScriptStart)
   .replace(/<script(?:\s[^>]*)?>[\s\S]*?<\/script>/gi, '');

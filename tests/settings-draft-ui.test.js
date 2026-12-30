@@ -1,10 +1,10 @@
+const { DtpI18n, vm, markup } = require('./index-language').indexLanguage('ja');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const vm = require('node:vm');
 
-const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const indexHtml = markup(fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8'));
 
 function functionSource(name) {
   const functionStart = indexHtml.indexOf(`function ${name}(`);
@@ -64,6 +64,7 @@ function createSettingsHarness(options = {}) {
     }
   });
   const state = {
+    settingsLoadState: 'ready',
     appSettings: {
       rootFolderId: 'root-id',
       rootFolderUrl: 'https://example.test/root',
@@ -83,6 +84,8 @@ function createSettingsHarness(options = {}) {
     document: {
       getElementById(id) { return elements[id]; }
     },
+    canManageMap() { return true; },
+    canChangeSettings() { return true; },
     canEdit() { return true; },
     isProductionImportBusy() { return false; },
     closeMoreMenu() {},
@@ -110,6 +113,16 @@ function createSettingsHarness(options = {}) {
   });
   return { context, state, elements, gasCalls, gasResults, notifications, hints };
 }
+
+test('unread settings cannot be sent even with a stale draft', async () => {
+  for (const phase of ['idle', 'loading', 'failed']) {
+    const harness = createSettingsHarness();
+    harness.state.settingsLoadState = phase;
+    harness.state.settingsDraft = { renameFileWithTitle: false };
+    await harness.context.saveAppSettings();
+    assert.deepEqual(harness.gasCalls, []);
+  }
+});
 
 test('settings open creates a fresh draft and toggle/cancel never mutate canonical settings', () => {
   const harness = createSettingsHarness({ renameFileWithTitle: false });
@@ -187,7 +200,7 @@ test('successful save commits only the server response and snapshots the draft p
 
 test('failed save preserves the draft for retry and leaves canonical settings unchanged', async () => {
   const harness = createSettingsHarness({ renameFileWithTitle: false });
-  harness.gasResults.push(Promise.reject(new Error('temporary failure')));
+  harness.gasResults.push(Promise.reject(new Error('temporary failure: token=private-fixture')));
   harness.context.openSettingsModal();
   harness.context.toggleRenameSyncDraft();
 
@@ -198,12 +211,18 @@ test('failed save preserves the draft for retry and leaves canonical settings un
   assert.equal(harness.elements['settings-overlay'].classList.contains('open'), true);
   assert.equal(harness.context.settingsSavePending, false);
   assert.equal(harness.notifications.length, 1);
-  assert.match(harness.notifications[0].message, /temporary failure/);
+  const { title, message } = harness.notifications[0];
+  assert.doesNotMatch(title + message, /temporary failure|token=|private-fixture/);
+  assert.equal(message, DtpI18n.t('edit.couldNotSaveSettingsDetails'));
+  assert.match(message, /変更内容を控え.*再読み込み.*設定を確認.*反映されていない場合.*もう一度保存/);
 });
 
 test('rename notes and photo save paths never read the unsaved settings draft', () => {
   assert.match(functionSource('setRenameNote'), /state\.appSettings\.renameFileWithTitle/);
-  assert.match(functionSource('setRenameNote'), /元のDrive写真は変更しません/);
+  for (const id of ['edit.renameOnSave', 'edit.renameOnUpdate', 'edit.keepOnSave', 'edit.keepOnUpdate']) {
+    assert.ok(functionSource('setRenameNote').includes(id));
+    assert.match(DtpI18n.t(id), /元のDrive写真は変更しません/);
+  }
   assert.doesNotMatch(functionSource('setRenameNote'), /settingsDraft/);
   assert.doesNotMatch(functionSource('createSinglePhotoSavePayload'), /settingsDraft/);
   assert.doesNotMatch(functionSource('saveNewPin'), /settingsDraft/);

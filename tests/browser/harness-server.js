@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const host = '127.0.0.1';
 const port = Number(process.env.DTP_BROWSER_PORT || 4173);
@@ -12,6 +13,16 @@ function readProjectFile(name) {
 
 const indexSource = readProjectFile('index.html');
 const sharedSource = readProjectFile('shared.html');
+const languageRuntime = readProjectFile('src/client/i18n.js');
+const serverCode = new vm.Script(readProjectFile('Code.js'), { filename: 'Code.js' });
+const japanesePack = new vm.Script(readProjectFile('Ja.js'), { filename: 'Ja.js' });
+
+function renderDictionary(html, scope, withPack) {
+  const context = vm.createContext({});
+  serverCode.runInContext(context);
+  if (withPack) japanesePack.runInContext(context);
+  return replaceUniqueText(html, '<?!= i18nJson ?>', context.getI18nJson_(scope), 'Page dictionary');
+}
 
 const audioEditorStartMarker = '<template data-dtp-audio-editor-boundary="start"></template>';
 const audioEditorEndMarker = '<template data-dtp-audio-editor-boundary="end"></template>';
@@ -115,7 +126,7 @@ function withoutAudioVendorPrefix(source) {
   return source.slice(documentStart);
 }
 
-function evaluateEditTokenWrapper(source) {
+function evaluateEditTokenWrapper(source, viewer = false) {
   const region = extractUniqueDelimitedRegion(
     source,
     audioEditorStartMarker,
@@ -135,7 +146,7 @@ function evaluateEditTokenWrapper(source) {
     throw new Error('Index edit-token wrapper is not exactly adjacent to the audio editor boundaries.');
   }
   return source.slice(0, openingStart)
-    + source.slice(region.start, region.endExclusive)
+    + (viewer ? '' : source.slice(region.start, region.endExclusive))
     + source.slice(closingStart + closingDirective.length);
 }
 
@@ -211,6 +222,7 @@ function extractFunction(source, name) {
 }
 
 const workflowModules = [
+  indexSource.match(/const PIN_STATUSES\s*=\s*\[[^\]]+\];/)[0],
   exposeConstIife(indexSource, 'MediaImportShell', 'ImportAudioItemProcessor'),
   exposeConstIife(indexSource, 'ImportAudioItemProcessor', 'AudioPinImportWorkflow'),
   exposeConstIife(indexSource, 'AudioPinImportWorkflow', 'DrivePhotoImportSourceCore')
@@ -306,8 +318,9 @@ function gasMockScript() {
       const calls = [];
 
       function audioResponse(seed) {
-        const byte = String.fromCharCode(Number(seed || 0) & 255);
-        const binary = byte.repeat(8192).repeat(128);
+        // Silent MPEG-1 Layer III frames (128 kb/s, 48 kHz), including valid metadata for preload.
+        const frame = String.fromCharCode(0xff, 0xfb, 0x94).padEnd(384, String.fromCharCode(0));
+        const binary = frame.repeat(400 + (Number(seed || 0) & 255));
         return {
           ok: true,
           mimeType: 'audio/mpeg',
@@ -338,6 +351,10 @@ function gasMockScript() {
       function invoke(method, payload, success, failure) {
         calls.push({ method: String(method), payload: payload });
         const list = queues.get(method) || [];
+        if (!list.length && window.journeyServer && window.journeyMethods.includes(method)) {
+          window.journeyServer(method, payload).then(success, failure);
+          return;
+        }
         const item = list.length ? list.shift() : { failure: 'No mocked GAS response.' };
         queues.set(method, list);
         if (item && item.defer) {
@@ -454,6 +471,8 @@ function productionBrowserStubsScript() {
       window.ExifReader = { load: function() { return {}; } };
       window.heicTo = function() { return Promise.reject(new Error('HEIC is disabled in the browser harness.')); };
 
+      if (['/map-edit', '/map-shared'].includes(location.pathname)
+          && new URLSearchParams(location.search).get('media') === 'real') return;
       const media = HTMLMediaElement.prototype;
       media.play = function() { return Promise.resolve(); };
       media.pause = function() {};
@@ -468,13 +487,6 @@ function withoutRemoteAssets(source) {
     .replace(/\s*<script[^>]+src=["']https?:[^>]*><\/script>\s*/gi, '\n');
 }
 
-function ensureNoTemplateDirectives(source, name) {
-  if (String(source).includes('<?')) {
-    throw new Error(`${name} contains an unprocessed Apps Script template directive.`);
-  }
-  return source;
-}
-
 function realMapAssets() {
   return '<link rel="stylesheet" href="/leaflet.css"><script src="/leaflet.js"></script>';
 }
@@ -483,15 +495,32 @@ function stubMapExperience(html) {
   return html.replace(/<!-- MAP_EXPERIENCE_START -->[\s\S]*?<!-- MAP_EXPERIENCE_END -->/, '<script>window.DtpMapExperience={attach:function(){return {pins:{removeLayer:function(){},addLayer:function(){},addLayers:function(){}},clearPins:function(){},closePin:function(){},openPin:function(){return false;}}}};</script>');
 }
 
-function productionEditPage(realMap = false) {
+function renderCommonStyle(html, name) {
+  const slot = '<?!= commonStyle ?>';
+  if (html.replace(slot, '').includes('<?')) {
+    throw new Error(`${name} contains an unprocessed Apps Script template directive.`);
+  }
+  // Insert the raw value last, without interpreting directives or replacement patterns in CSS.
+  return replaceUniqueText(html, slot, readProjectFile('style.html'), 'Common style');
+}
+
+function productionEditPage(realMap, viewer, withPack, noAudioToken = false) {
   let html = withoutAudioVendorPrefix(indexSource);
   html = replaceUniqueText(
     html,
     "<?!= JSON.stringify(editToken || '') ?>",
-    JSON.stringify('edit-token-browser-test'),
+    JSON.stringify(viewer ? '' : 'edit-token-browser-test'),
     'Index edit-token JSON expression'
   );
-  html = evaluateEditTokenWrapper(html);
+  html = replaceUniqueText(
+    html,
+    "<?!= JSON.stringify(viewerAudioToken || '') ?>",
+    JSON.stringify(viewer && !noAudioToken ? 'viewer-audio-browser-test' : ''),
+    'Index viewer audio token JSON expression'
+  );
+  html = replaceUniqueText(html, "<?!= JSON.stringify(journeyToken || '') ?>",
+    JSON.stringify(viewer ? 'viewer-journey-browser-test' : ''), 'Journey read credential');
+  html = evaluateEditTokenWrapper(html, viewer);
   html = withoutRemoteAssets(html);
   if (!realMap) html = stubMapExperience(html);
   html = html.replace('<head>', '<head>' + commonInstrumentationScript() + gasMockScript() + productionBrowserStubsScript() + (realMap ? realMapAssets() : ''));
@@ -499,6 +528,33 @@ function productionEditPage(realMap = false) {
     '    initializeApp();',
     `    state.initializing = false;
     state.narrowView = false;
+    // Older component scenarios start after a successful legacy editing snapshot.
+    const legacyPermissions = { canCreatePin: true, canManageMap: true, canChangeSettings: true };
+    const legacyPin = { canEdit: true, canDuplicate: true, canDelete: true };
+    if (hasEditToken && !window.__rawPermissions) {
+      state.permissions = legacyPermissions;
+      let pins = state.pins;
+      Object.defineProperty(state, 'pins', {
+        get: () => pins,
+        set(value) {
+          for (const pin of value) pin.permissions ??= legacyPin;
+          pins = value;
+        }
+      });
+      const enqueue = __gasMock.enqueue;
+      __gasMock.enqueue = (method, item) => {
+        if (method === 'getAppSettings' && item.response?.ok && !('permissions' in item.response)) {
+          item.response.permissions = legacyPermissions;
+        }
+        return enqueue(method, item);
+      };
+      const resolve = __gasMock.resolve;
+      __gasMock.resolve = (key, response) => {
+        if (response?.ok && !('permissions' in response) && ['getAppSettings','last'].includes(key)) response.permissions = legacyPermissions;
+        return resolve(key, response);
+      };
+      renderAccessMode();
+    }
     window.__productionEdit = Object.freeze({
       state: state,
       renderPins: renderPins,
@@ -518,16 +574,15 @@ function productionEditPage(realMap = false) {
       saveAudioImportedPin: saveAudioImportedPin,
       pinAudioPlayer: pinAudioPlayer,
       initializeApp: initializeApp,
-      warmAudioVendorBundle: warmAudioVendorBundle,
       loadAudioVendorBundle: loadAudioVendorBundle,
       map: map
     });
     window.__productionInitializationSuppressed = true;`
   );
-  return ensureNoTemplateDirectives(html, 'index.html');
+  return renderCommonStyle(renderDictionary(html, viewer ? 'view' : 'edit', withPack), 'index.html');
 }
 
-function productionSharedPage(realMap = false) {
+function productionSharedPage(realMap, withPack) {
   let html = sharedSource;
   html = replaceUniqueText(
     html,
@@ -558,12 +613,12 @@ function productionSharedPage(realMap = false) {
     });
     window.__productionInitializationSuppressed = true;`
   );
-  return ensureNoTemplateDirectives(html, 'shared.html');
+  return renderCommonStyle(renderDictionary(html, 'shared', withPack), 'shared.html');
 }
 
 function page(title, body) {
   return `<!doctype html>
-  <html lang="ja">
+  <html lang="en">
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -660,8 +715,8 @@ function editorPage() {
   const controls = `
     <main class="surface" aria-label="edit harness">
       <div class="button-row">
-        <button id="editor-trigger" type="button">音声を編集</button>
-        <button id="map-action" type="button">地図を動かす</button>
+        <button id="editor-trigger" type="button">Edit audio</button>
+        <button id="map-action" type="button">Move map</button>
       </div>
       <output id="map-action-count">0</output>
     </main>`;
@@ -738,21 +793,22 @@ function playerPage(shared) {
   const apiName = shared ? 'sharedPinAudioPlayer' : 'pinAudioPlayer';
   const stateSetup = shared
     ? `window.state = { token: 'share-token-browser-test' };`
-    : `window.withEditToken = function(payload) { return Object.assign({ editToken: 'edit-token-browser-test' }, payload); };`;
+    : `const hasEditToken = true;
+       window.withEditToken = function(payload) { return Object.assign({ editToken: 'edit-token-browser-test' }, payload); };`;
   const body = `
     ${gasMockScript()}
     <main class="surface">
       <div class="button-row" id="pin-openers">
-        <button type="button" data-open-pin="pin-a">Aを開く</button>
-        <button type="button" data-open-pin="pin-b">Bを開く</button>
-        <button type="button" data-open-pin="pin-c">Cを開く</button>
-        <button type="button" data-open-pin="pin-d">Dを開く</button>
-        <button type="button" data-open-pin="pin-e">Eを開く</button>
+        <button type="button" data-open-pin="pin-a">Open A</button>
+        <button type="button" data-open-pin="pin-b">Open B</button>
+        <button type="button" data-open-pin="pin-c">Open C</button>
+        <button type="button" data-open-pin="pin-d">Open D</button>
+        <button type="button" data-open-pin="pin-e">Open E</button>
       </div>
-      <section id="pin-detail" class="detail-surface" aria-label="ピン詳細" hidden>
-        <h1 id="detail-title">ピン詳細</h1>
+      <section id="pin-detail" class="detail-surface" aria-label="Pin details" hidden>
+        <h1 id="detail-title">Pin details</h1>
         ${audioPlayerContent}
-        <button id="detail-close" type="button">詳細を閉じる</button>
+        <button id="detail-close" type="button">Close details</button>
       </section>
     </main>
     <script>
@@ -806,27 +862,27 @@ function workflowPage() {
     ${gasMockScript()}
     <main class="surface">
       <div class="button-row">
-        <button id="workflow-trigger" type="button">音声を追加</button>
-        <button id="existing-player" type="button">既存音声を再生</button>
+        <button id="workflow-trigger" type="button">Add audio</button>
+        <button id="existing-player" type="button">Play existing audio</button>
       </div>
-      <section id="source-chooser" class="source-chooser" aria-label="音声の取込元" hidden>
-        <h1>音声の取込元</h1>
+      <section id="source-chooser" class="source-chooser" aria-label="Audio source" hidden>
+        <h1>Audio source</h1>
         <input id="workflow-local-file" type="file" accept=".m4a,.mp3,.wav,audio/*">
         <div class="button-row">
-          <button type="button" data-source="local">端末から</button>
-          <button type="button" data-source="drive">Driveから</button>
+          <button type="button" data-source="local">From device</button>
+          <button type="button" data-source="drive">From Drive</button>
         </div>
       </section>
-      <section id="workflow-preview" class="workflow-preview" aria-label="音声ピンの確認" hidden>
-        <h1 id="preview-heading">音声ピンを確認</h1>
-        <label class="field">タイトル<input id="workflow-title"></label>
+      <section id="workflow-preview" class="workflow-preview" aria-label="Audio pin preview" hidden>
+        <h1 id="preview-heading">Review audio pin</h1>
+        <label class="field">Title<input id="workflow-title"></label>
         <div class="button-row" id="location-choices">
-          <button id="choose-map" type="button">地図上の位置</button>
-          <button id="choose-unplaced" type="button">未配置</button>
+          <button id="choose-map" type="button">Map position</button>
+          <button id="choose-unplaced" type="button">Unplaced</button>
         </div>
         <div class="button-row">
-          <button id="workflow-save" type="button">保存</button>
-          <button id="workflow-cancel" type="button">キャンセル</button>
+          <button id="workflow-save" type="button">Save</button>
+          <button id="workflow-cancel" type="button">Cancel</button>
         </div>
         <output id="workflow-status" class="status" role="status"></output>
       </section>
@@ -844,7 +900,7 @@ function workflowPage() {
           pins: {
             existing: {
               id: 'existing', title: '既存ピン', description: '説明', eventAt: '',
-              lat: 35.1, lng: 135.2, color: '#176a8d', icon: 'pin', status: 'active',
+              lat: 35.1, lng: 135.2, color: '#176a8d', icon: 'pin', status: 'in_progress',
               tags: ['音声'], links: [], updatedAt: '2026-07-22T00:00:00.000Z', hasAudio: true
             }
           },
@@ -984,7 +1040,7 @@ function workflowPage() {
           activeDraft.title = document.getElementById('workflow-title').value;
           try {
             const result = await workflow.save(activeDraft);
-            document.getElementById('workflow-status').textContent = '保存しました';
+            document.getElementById('workflow-status').textContent = 'Saved';
             return result;
           } catch (error) {
             document.getElementById('workflow-status').textContent = String(error.code || error.message);
@@ -1064,27 +1120,35 @@ const server = http.createServer((request, response) => {
     response.end(fs.readFileSync(path.join(projectRoot, 'node_modules/leaflet/dist', requestUrl.pathname.slice(1))));
     return;
   }
+  const withPack = requestUrl.searchParams.get('pack') !== 'none';
+  const viewer = requestUrl.searchParams.has('viewer');
   let html;
   if (requestUrl.pathname === '/') html = page('Drop the Pin development', `
-    <h1>Drop the Pin 開発用ハーネス</h1>
-    <p>Google API・地図はスタブです。実データは変更しません。実アプリの初期化と保存はGASの開発用URLで確認してください。</p>
+    <h1>Drop the Pin development harness</h1>
+    <p>Google APIs and maps are stubbed. This harness does not change live data. Check startup and saving in the GAS development app.</p>
     <ul>
-      <li><a href="/production-edit">編集テンプレート（初期化なし）</a></li>
-      <li><a href="/production-shared">共有テンプレート（初期化なし）</a></li>
-      <li><a href="/editor">音声エディタ</a></li>
-      <li><a href="/workflow">音声取込</a></li>
-      <li><a href="/player">音声プレーヤー</a></li>
-      <li><a href="/shared">共有音声プレーヤー</a></li>
+      <li><a href="/production-edit">Editor template (startup disabled)</a></li>
+      <li><a href="/production-shared">Shared template (startup disabled)</a></li>
+      <li><a href="/editor">Audio editor</a></li>
+      <li><a href="/workflow">Audio import</a></li>
+      <li><a href="/player">Audio player</a></li>
+      <li><a href="/shared">Shared audio player</a></li>
     </ul>`);
   else if (requestUrl.pathname === '/editor') html = editorPage();
   else if (requestUrl.pathname === '/player') html = playerPage(false);
   else if (requestUrl.pathname === '/shared') html = playerPage(true);
   else if (requestUrl.pathname === '/workflow') html = workflowPage();
-  else if (requestUrl.pathname === '/production-edit') html = productionEditPage();
-  else if (requestUrl.pathname === '/map-edit') html = productionEditPage(true);
-  else if (requestUrl.pathname === '/map-shared') html = productionSharedPage(true);
-  else if (requestUrl.pathname === '/production-shared') html = productionSharedPage();
+  else if (requestUrl.pathname === '/production-edit') html = productionEditPage(false, viewer, withPack);
+  else if (requestUrl.pathname === '/map-edit') html = productionEditPage(true, viewer, withPack, requestUrl.searchParams.has('noAudioToken'));
+  else if (requestUrl.pathname === '/map-shared') html = productionSharedPage(true, withPack);
+  else if (requestUrl.pathname === '/production-shared') html = productionSharedPage(false, withPack);
   else html = page('Not found', '<h1>Not found</h1>');
+  if (['/editor', '/workflow', '/shared', '/player'].includes(requestUrl.pathname)) {
+    const scope = requestUrl.pathname === '/shared' ? 'shared' : 'edit';
+    html = renderDictionary(html.replace('<head>', '<head><script>' + languageRuntime
+      + '\nDtpI18n.init(<?!= i18nJson ?>);</script>'), scope, withPack)
+      .replace('</body>', '<script>DtpI18n.apply();</script></body>');
+  }
   response.writeHead(html.includes('<h1>Not found</h1>') ? 404 : 200, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store'

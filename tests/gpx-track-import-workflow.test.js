@@ -172,6 +172,7 @@ function loadModules(documentApi) {
   const start = indexHtml.indexOf('const ImportJobCore = (function() {');
   const end = indexHtml.indexOf('\n    const state = {', start);
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     Promise, Date, Math, JSON, Object, Array, Number, String, RegExp, Set, URL, Blob, DOMParser,
     document: documentApi,
     SAFE_COLOR_RE: /^#[0-9a-fA-F]{6}$/,
@@ -193,6 +194,13 @@ function createState() {
     submittedPayload: null, submittedPayloads: null, saveIndex: 0,
     saving: false, saved: false, errorCode: '', retryable: null, sourceKind: '', sourceName: ''
   };
+}
+
+function selectFile(controller, file) {
+  const input = { files: [file], value: 'selected' };
+  const result = controller.handleFileSelected({ target: input });
+  assert.equal(input.value, '');
+  return result;
 }
 
 function createWorkflow(options = {}) {
@@ -311,6 +319,7 @@ function createTrackServer() {
     route_cache: [['cacheKey'], ['cache-a']], map_info: [['ID'], ['pin-a']]
   };
   const sheets = {
+    config: require('./legacy-access-fixture').legacyConfig(),
     tracks: makeSheet([TRACKS_HEADERS]), track_segments: makeSheet([TRACK_SEGMENTS_HEADERS]),
     routes: makeSheet(originalRows.routes), route_pins: makeSheet(originalRows.route_pins),
     route_cache: makeSheet(originalRows.route_cache), map_info: makeSheet(originalRows.map_info)
@@ -347,15 +356,23 @@ test('production wires GeoJSON and GPX adapters into one track workflow and save
   assert.match(indexHtml, /const GpxTrackImportAdapter\s*=\s*createTrackFileImportAdapter\(\{/);
   assert.match(indexHtml, /adapters:\s*\[\s*GeoJsonTrackImportAdapter,\s*GpxTrackImportAdapter\s*\]/s);
   const start = indexHtml.indexOf('const TrackFileImportUI =');
-  const end = indexHtml.indexOf('\n    const GeoJsonTrackImportUI =', start);
+  const end = indexHtml.indexOf('\n    const ROUTE_DOCK_SPLIT_STORAGE_KEY =', start);
   assert.notEqual(start, -1, 'Expected TrackFileImportUI');
-  assert.notEqual(end, -1, 'Expected compatibility alias boundary');
+  assert.notEqual(end, -1, 'Expected end of track import modules');
   const source = indexHtml.slice(start, end);
   assert.equal((source.match(/saveTrackBundle/g) || []).length, 1);
   assert.match(source, /adapter\.toSavePayloads\(importState\.batch\)/);
   assert.match(source, /owner !== kind|owner === kind/);
   assert.match(source, /sourceKind/);
   assert.match(source, /sourceName/);
+});
+
+test('format-specific inputs cannot control another import through their own actions', () => {
+  const { root, gpx, geojson } = createWorkflow();
+  assert.equal(root.forKind('unknown'), null);
+  for (const input of [gpx, geojson]) {
+    assert.deepEqual(Object.keys(input), ['handleFileSelected']);
+  }
 });
 
 test('GPX launch handlers reset through the shared controller and shared preview actions are format neutral', () => {
@@ -368,13 +385,36 @@ test('GPX launch handlers reset through the shared controller and shared preview
 });
 
 test('button rendering covers route loading saving and compact idle labels', () => {
-  const start = indexHtml.indexOf('function renderTrackImportBusy(');
-  assert.notEqual(start, -1, 'Expected renderTrackImportBusy');
-  const source = indexHtml.slice(start, indexHtml.indexOf('\n    function isCsvImportBusy', start));
-  assert.match(source, /GPX取込準備中\.\.\./);
-  assert.match(source, /GPX取込中\.\.\./);
-  assert.match(source, /'取込'/);
-  assert.match(source, /GeoJSON取込準備中\.\.\./);
+  const source = ['setActionButtonLabel', 'isTrackImportBusy', 'renderTrackImportBusy']
+    .map(name => sourceFunction(indexHtml, name)).join('\n');
+  for (const [language, idle, gpxLoading, gpxSaving, geoLoading, geoSaving] of [
+    ['ja', '取込', 'GPX取込準備中...', 'GPX取込中...', 'GeoJSON取込準備中...', 'GeoJSON取込中...'],
+    ['en', 'Import', 'Preparing GPX import...', 'Importing GPX...', 'Preparing GeoJSON import...', 'Importing GeoJSON...']
+  ]) {
+    const elements = {};
+    const context = {
+      DtpI18n: require('./import-i18n-harness')(language),
+      state: {},
+      document: { getElementById(id) { return elements[id] ??= {}; } },
+      canManageMap: () => true, canEdit: () => true, isTrackDisplaySettingsEditBusy: () => false,
+      isCsvImportBusy: () => false, isGeoJsonImportBusy: () => false,
+      isMultiPhotoImportBusyState: () => false, refreshPinAddButtonState() {}
+    };
+    vm.runInNewContext(source, context);
+    for (const [trackImport, gpx, geo] of [
+      [{ owner: 'gpx', loading: true }, gpxLoading, idle],
+      [{ owner: 'gpx', saving: true }, gpxSaving, idle],
+      [{ owner: 'geojson', loading: true }, idle, geoLoading],
+      [{ owner: 'geojson', saving: true }, idle, geoSaving],
+      [{}, idle, idle]
+    ]) {
+      context.state.trackImport = trackImport;
+      context.renderTrackImportBusy();
+      assert.equal(elements['gpx-track-import-button'].textContent, gpx);
+      assert.equal(elements['geojson-track-import-button'].textContent, geo);
+      for (const element of Object.values(elements)) assert.equal(element.disabled, !!trackImport.owner);
+    }
+  }
 });
 
 test('GPX validates extension MIME and the exact 5MB boundary before File.text', async () => {
@@ -385,11 +425,12 @@ test('GPX validates extension MIME and the exact 5MB boundary before File.text',
     { name: 'a.xml', type: 'text/xml' }
   ]) {
     const setup = createWorkflow();
-    assert.ok(await setup.gpx.importFile(gpxFile({ ...accepted, size: 5 * 1024 * 1024 })));
-    assert.equal(setup.gpx.discard(), true);
+    assert.ok(await selectFile(setup.gpx, gpxFile({ ...accepted, size: 5 * 1024 * 1024 })));
+    assert.equal(setup.root.discard(), true);
   }
   const setup = createWorkflow();
   let reads = 0;
+  assert.equal('importFile' in setup.gpx, false);
   const input = setup.documentApi.getElementById('gpx-track-file-input');
   input.value = 'C:\\fakepath\\walk.gpx';
   input.files = [gpxFile({ size: 5 * 1024 * 1024 + 1, text: async () => { reads += 1; return ''; } })];
@@ -402,14 +443,22 @@ test('GPX validates extension MIME and the exact 5MB boundary before File.text',
   assert.equal(setup.documentApi.getElementById('gpx-track-operation-error').textContent, 'GPXファイルは5MB以内にしてください。');
 });
 
-test('GPX rejects missing malformed unreadable and unsafe files with safe non-retryable messages', async () => {
+test('cancelling the file picker leaves the GPX import idle without a format error', async () => {
+  const setup = createWorkflow();
+  assert.equal(await setup.gpx.handleFileSelected({ target: { files: [] } }), null);
+  assert.equal(setup.state.owner, '');
+  assert.equal(setup.state.errorCode, '');
+  assert.equal(setup.calls.length, 0);
+});
+
+test('GPX rejects malformed unreadable and unsafe files with safe non-retryable messages', async () => {
   const throwing = (property) => {
     const candidate = { name: 'walk.gpx', type: 'application/gpx+xml', size: 1, text: async () => '' };
     Object.defineProperty(candidate, property, { get() { throw new Error(`${property} getter failed`); } });
     return candidate;
   };
   const cases = [
-    [null, 'GPX_FILE_TYPE_INVALID'],
+    [{}, 'GPX_FILE_TYPE_INVALID'],
     [throwing('name'), 'GPX_FILE_TYPE_INVALID'],
     [throwing('type'), 'GPX_FILE_TYPE_INVALID'],
     [throwing('size'), 'GPX_FILE_TYPE_INVALID'],
@@ -425,14 +474,14 @@ test('GPX rejects missing malformed unreadable and unsafe files with safe non-re
   ];
   for (const [file, errorCode] of cases) {
     const setup = createWorkflow();
-    assert.equal(await setup.gpx.importFile(file), null);
+    assert.equal(await selectFile(setup.gpx, file), null);
     assert.equal(setup.state.owner, '');
     assert.equal(setup.state.errorCode, errorCode);
     assert.equal(setup.state.retryable, false);
     assert.doesNotMatch(setup.documentApi.getElementById('gpx-track-operation-error').textContent, /<gpx|stack|parsererror|139/i);
   }
   const invalidXml = createWorkflow();
-  assert.equal(await invalidXml.gpx.importFile(gpxFile({ text: async () => '<gpx><secret>139</gpx>' })), null);
+  assert.equal(await selectFile(invalidXml.gpx, gpxFile({ text: async () => '<gpx><secret>139</gpx>' })), null);
   assert.equal(invalidXml.state.errorCode, 'GPX_INVALID_XML');
   assert.equal(invalidXml.state.retryable, false);
   assert.equal(invalidXml.documentApi.getElementById('gpx-track-operation-error').textContent,
@@ -441,7 +490,7 @@ test('GPX rejects missing malformed unreadable and unsafe files with safe non-re
 
 test('a new owner clears the previous format error before its delayed read resolves', async () => {
   const setup = createWorkflow();
-  assert.equal(await setup.gpx.importFile(gpxFile({ size: null })), null);
+  assert.equal(await selectFile(setup.gpx, gpxFile({ size: null })), null);
   assert.equal(setup.state.errorCode, 'GPX_FILE_TOO_LARGE');
   setup.documentApi.getElementById('gpx-track-operation-status').textContent = 'old gpx status';
   setup.documentApi.getElementById('geojson-track-operation-status').textContent = 'old geojson status';
@@ -450,7 +499,7 @@ test('a new owner clears the previous format error before its delayed read resol
   setup.documentApi.getElementById('track-import-preview-error').textContent = 'old preview error';
   setup.documentApi.getElementById('track-import-preview-error').style.display = 'block';
   const gate = deferred();
-  const pending = setup.geojson.importFile({
+  const pending = selectFile(setup.geojson, {
     name: 'next.geojson', type: 'application/geo+json', size: 100, text: () => gate.promise
   });
   await Promise.resolve();
@@ -468,7 +517,7 @@ test('a new owner clears the previous format error before its delayed read resol
   assert.equal(setup.documentApi.getElementById('gpx-track-operation-error').style.display, 'none');
   assert.equal(setup.documentApi.getElementById('geojson-track-operation-error').style.display, 'none');
   assert.equal(setup.documentApi.getElementById('track-import-preview-error').style.display, 'none');
-  assert.equal(setup.geojson.invalidate(), true);
+  assert.equal(setup.root.invalidate(), true);
   gate.resolve('{}');
   assert.equal(await pending, null);
 
@@ -476,12 +525,12 @@ test('a new owner clears the previous format error before its delayed read resol
   setup.documentApi.getElementById('geojson-track-operation-error').textContent = 'old geojson error';
   setup.documentApi.getElementById('geojson-track-operation-error').style.display = 'block';
   const reverseGate = deferred();
-  const reversePending = setup.gpx.importFile(gpxFile({ text: () => reverseGate.promise }));
+  const reversePending = selectFile(setup.gpx, gpxFile({ text: () => reverseGate.promise }));
   await Promise.resolve();
   assert.equal(setup.documentApi.getElementById('geojson-track-operation-status').textContent, '');
   assert.equal(setup.documentApi.getElementById('geojson-track-operation-error').textContent, '');
   assert.equal(setup.documentApi.getElementById('geojson-track-operation-error').style.display, 'none');
-  assert.equal(setup.gpx.invalidate(), true);
+  assert.equal(setup.root.invalidate(), true);
   reverseGate.resolve(fixture('gpx-mixed.gpx'));
   assert.equal(await reversePending, null);
 });
@@ -493,14 +542,14 @@ test('closeSettings failure clears GPX ownership and permits the next file', asy
       if (failClose) throw new Error('settings close failed');
     }
   });
-  assert.equal(await setup.gpx.importFile(gpxFile()), null);
+  assert.equal(await selectFile(setup.gpx, gpxFile()), null);
   assert.equal(setup.state.owner, '');
   assert.equal(setup.state.loading, false);
   assert.equal(setup.state.draft, null);
   assert.equal(setup.state.submittedPayload, null);
   assert.equal(setup.documentApi.getElementById('track-import-preview-overlay').classList.contains('open'), false);
   failClose = false;
-  assert.ok(await setup.gpx.importFile(gpxFile({ name: 'again.gpx' })));
+  assert.ok(await selectFile(setup.gpx, gpxFile({ name: 'again.gpx' })));
 });
 
 test('renderPreview failure keeps settings visible, rolls back the preview, and permits the next file', async () => {
@@ -519,7 +568,7 @@ test('renderPreview failure keeps settings visible, rolls back the preview, and 
     closeSettings() { settings.classList.remove('open'); }
   });
 
-  assert.equal(await setup.gpx.importFile(gpxFile()), null);
+  assert.equal(await selectFile(setup.gpx, gpxFile()), null);
   assert.equal(settings.classList.contains('open'), true);
   assert.equal(preview.classList.contains('open'), false);
   assert.equal(setup.state.owner, '');
@@ -527,7 +576,7 @@ test('renderPreview failure keeps settings visible, rolls back the preview, and 
   assert.match(documentApi.getElementById('gpx-track-operation-error').textContent, /GPX/);
 
   failRender = false;
-  assert.ok(await setup.gpx.importFile(gpxFile({ name: 'again.gpx' })));
+  assert.ok(await selectFile(setup.gpx, gpxFile({ name: 'again.gpx' })));
   assert.equal(settings.classList.contains('open'), false);
   assert.equal(preview.classList.contains('open'), true);
 });
@@ -537,15 +586,15 @@ test('busy observers cannot break ownership initialization or cleanup', async ()
   assert.doesNotThrow(() => {
     setup = createWorkflow({ onBusy() { throw new Error('observer failed'); } });
   });
-  assert.ok(await setup.gpx.importFile(gpxFile()));
-  assert.equal(setup.gpx.discard(), true);
+  assert.ok(await selectFile(setup.gpx, gpxFile()));
+  assert.equal(setup.root.discard(), true);
   assert.equal(setup.state.owner, '');
 });
 
 test('GPX preview shows safe summary stats warnings and editable metadata without XML or coordinates', async () => {
   const setup = createWorkflow();
   const xml = fixture('gpx-mixed.gpx');
-  const draft = await setup.gpx.importFile(gpxFile({ name: 'C:\\fake\\mixed.gpx', text: async () => xml }));
+  const draft = await selectFile(setup.gpx, gpxFile({ name: 'C:\\fake\\mixed.gpx', text: async () => xml }));
   assert.ok(draft);
   assert.equal(setup.state.owner, 'gpx');
   assert.equal(setup.state.sourceKind, 'gpx');
@@ -569,12 +618,12 @@ test('GPX preview shows safe summary stats warnings and editable metadata withou
     { code: 'GPX_POINTS_WITHOUT_TIME', count: NaN }
   ] })), []);
 
-  assert.equal(setup.gpx.discard(), true);
+  assert.equal(setup.root.discard(), true);
   const geoJson = JSON.stringify({
     type: 'FeatureCollection', features: [{ type: 'Feature', properties: {},
       geometry: { type: 'LineString', coordinates: [[139, 35], [139.1, 35.1]] } }]
   });
-  assert.ok(await setup.geojson.importFile({
+  assert.ok(await selectFile(setup.geojson, {
     name: 'next.geojson', type: 'application/geo+json', size: 200, text: async () => geoJson
   }));
   assert.match(
@@ -588,7 +637,7 @@ test('GPX preview shows safe summary stats warnings and editable metadata withou
 
 test('GPX preview lists every route created by an interruption and shows aggregate transform stats', async () => {
   const setup = createWorkflow();
-  const batch = await setup.gpx.importFile(gpxFile({ text: async () => interruptedGpx() }));
+  const batch = await selectFile(setup.gpx, gpxFile({ text: async () => interruptedGpx() }));
 
   assert.equal(batch.drafts.length, 2);
   assert.equal(setup.state.batch.drafts.length, 2);
@@ -606,20 +655,22 @@ test('GPX preview lists every route created by an interruption and shows aggrega
 
 test('GPX common preview edits are applied to every generated route and refresh part names', async () => {
   const setup = createWorkflow();
-  await setup.gpx.importFile(gpxFile({ text: async () => interruptedGpx() }));
+  await selectFile(setup.gpx, gpxFile({ text: async () => interruptedGpx() }));
   setup.documentApi.getElementById('track-import-preview-name').value = '編集後';
   setup.documentApi.getElementById('track-import-preview-description').value = '共通説明';
   setup.documentApi.getElementById('track-import-preview-line-style').value = 'dashed';
   setup.documentApi.getElementById('track-import-preview-visible').checked = false;
 
-  const batch = setup.gpx.syncDraftFromForm();
+  const saving = setup.root.save();
 
-  assert.deepEqual(plain(batch.drafts.map((draft) => draft.name)), ['編集後(1/2)', '編集後(2/2)']);
-  assert.deepEqual(plain(batch.drafts.map((draft) => draft.description)), ['共通説明', '共通説明']);
-  assert.deepEqual(plain(batch.drafts.map((draft) => draft.lineStyle)), ['dashed', 'dashed']);
-  assert.deepEqual(plain(batch.drafts.map((draft) => draft.visible)), [false, false]);
   assert.match(setup.documentApi.getElementById('track-import-preview-parts').textContent, /編集後\(1\/2\)/);
   assert.match(setup.documentApi.getElementById('track-import-preview-parts').textContent, /編集後\(2\/2\)/);
+  assert.equal(await saving, true);
+  assert.deepEqual(setup.savedTracks.map(track => track.name), ['編集後(1/2)', '編集後(2/2)']);
+  assert.deepEqual(setup.savedTracks.map(track => track.description), ['共通説明', '共通説明']);
+  assert.deepEqual(setup.savedTracks.map(track => track.lineStyle), ['dashed', 'dashed']);
+  assert.deepEqual(setup.savedTracks.map(track => track.visible), [false, false]);
+  assert.equal('syncDraftFromForm' in setup.gpx, false);
 });
 
 test('GPX generated routes are saved sequentially in displayed order', async () => {
@@ -639,7 +690,7 @@ test('GPX generated routes are saved sequentially in displayed order', async () 
       return { ok: true, track: { ...submitted, orderIndex: requests.length - 1 } };
     }
   });
-  await setup.gpx.importFile(gpxFile({ text: async () => interruptedGpx() }));
+  await selectFile(setup.gpx, gpxFile({ text: async () => interruptedGpx() }));
 
   assert.equal(await setup.root.save(), true);
   assert.equal(maxActiveRequests, 1);
@@ -664,7 +715,7 @@ test('GPX retry resumes at the failed generated route without resending complete
       return { ok: true, track: { ...submitted, orderIndex: requests.length - 1 } };
     }
   });
-  await setup.gpx.importFile(gpxFile({ text: async () => threeStageGpx() }));
+  await selectFile(setup.gpx, gpxFile({ text: async () => threeStageGpx() }));
 
   assert.equal(await setup.root.save(), false);
   assert.deepEqual(requests.map((payload) => payload.name), ['三日行程(1/3)', '三日行程(2/3)']);
@@ -689,7 +740,7 @@ test('GPX retry resumes at the failed generated route without resending complete
 
 test('GPX batch capacity is checked before any generated route is saved', async () => {
   const rejected = createWorkflow({ getTrackCount: () => 99 });
-  await rejected.gpx.importFile(gpxFile({ text: async () => interruptedGpx() }));
+  await selectFile(rejected.gpx, gpxFile({ text: async () => interruptedGpx() }));
   assert.equal(await rejected.root.save(), false);
   assert.equal(rejected.calls.length, 0);
   assert.equal(rejected.state.errorCode, 'TRACK_LIMIT_EXCEEDED');
@@ -697,7 +748,7 @@ test('GPX batch capacity is checked before any generated route is saved', async 
   assert.equal(rejected.state.submittedPayloads, null);
 
   const accepted = createWorkflow({ getTrackCount: () => 98 });
-  await accepted.gpx.importFile(gpxFile({ text: async () => interruptedGpx() }));
+  await selectFile(accepted.gpx, gpxFile({ text: async () => interruptedGpx() }));
   assert.equal(await accepted.root.save(), true);
   assert.equal(accepted.calls.length, 2);
 });
@@ -705,33 +756,36 @@ test('GPX batch capacity is checked before any generated route is saved', async 
 test('owner invalidation prevents an old GPX promise from changing a newer GeoJSON import', async () => {
   const gate = deferred();
   const setup = createWorkflow();
-  const oldRead = setup.gpx.importFile(gpxFile({ text: () => gate.promise }));
+  const oldRead = selectFile(setup.gpx, gpxFile({ text: () => gate.promise }));
   assert.equal(setup.state.owner, 'gpx');
-  assert.equal(setup.geojson.invalidate(), false);
-  assert.equal(setup.gpx.invalidate(), true);
+  assert.equal(setup.root.isBusy(), true);
+  let reads = 0;
+  assert.equal(await selectFile(setup.geojson, {
+    name: 'busy.geojson', size: 100, text() { reads += 1; return '{}'; }
+  }), null);
+  assert.equal(reads, 0);
+  assert.equal(setup.state.owner, 'gpx');
+  assert.equal(setup.root.invalidate(), true);
   const geoJson = JSON.stringify({
     type: 'FeatureCollection', features: [{ type: 'Feature', properties: {},
       geometry: { type: 'LineString', coordinates: [[139, 35], [139.1, 35.1]] } }]
   });
-  const imported = await setup.geojson.importFile({
+  const imported = await selectFile(setup.geojson, {
     name: 'new.geojson', type: 'application/geo+json', size: 200, text: async () => geoJson
   });
-  let directError = null;
-  if (!imported) {
-    try { setup.modules.geojson.buildDraft(geoJson, { sourceName: 'new.geojson' }); }
-    catch (error) { directError = error; }
-  }
   assert.ok(imported, JSON.stringify({
     errorCode: setup.state.errorCode,
-    message: setup.documentApi.getElementById('geojson-track-operation-error').textContent,
-    directError: directError && String(directError.stack || directError)
+    message: setup.documentApi.getElementById('geojson-track-operation-error').textContent
   }));
   gate.resolve(fixture('gpx-mixed.gpx'));
   assert.equal(await oldRead, null);
   assert.equal(setup.state.owner, 'geojson');
   assert.equal(setup.state.draft.sourceType, 'geojson');
-  assert.equal(setup.gpx.discard(), false);
-  assert.equal(setup.geojson.discard(), true);
+  assert.equal(await selectFile(setup.gpx, gpxFile()), null);
+  assert.equal(setup.state.draft, imported);
+  assert.equal(setup.root.discard(), true);
+  assert.equal(setup.root.isBusy(), false);
+  assert.equal(setup.state.owner, '');
 });
 
 test('GPX response loss and malformed success retry the identical fixed payload until valid deduplication', async () => {
@@ -752,7 +806,7 @@ test('GPX response loss and malformed success retry the identical fixed payload 
       return { ok: true, deduplicated: true, track: { ...submitted, orderIndex: 0 } };
     }
   });
-  await setup.gpx.importFile(gpxFile());
+  await selectFile(setup.gpx, gpxFile());
   setup.documentApi.getElementById('track-import-preview-name').value = 'Edited GPX';
   assert.equal(await setup.root.save(), false);
   assert.equal(setup.state.retryable, true);
@@ -815,7 +869,7 @@ test('GPX Core common preview saveTrackBundle response loss retry and production
     }
   });
   modules = setup.modules;
-  const draft = await setup.gpx.importFile(gpxFile({ text: async () => fixture('gpx-1.1-multisegment.gpx') }));
+  const draft = await selectFile(setup.gpx, gpxFile({ text: async () => fixture('gpx-1.1-multisegment.gpx') }));
   const expectedSegments = plain(draft.segments);
   setup.documentApi.getElementById('track-import-preview-name').value = '保存済みGPX';
   assert.equal(await setup.root.save(), false);
@@ -842,4 +896,75 @@ test('GPX Core common preview saveTrackBundle response loss retry and production
   assert.equal(stored.tracks[0].trackId, requests[0].trackId);
   assert.equal(stored.tracks[0].revisionId, requests[0].revisionId);
   assert.equal(setup.root.close(), true);
+});
+
+function omitNullFields(value) {
+  return JSON.parse(JSON.stringify(value, (_key, field) => field === null ? undefined : field));
+}
+
+test('GPX save, replay and reload recover only proven null elevations lost in transit', async () => {
+  const { api, sheets } = createTrackServer();
+  const requests = [];
+  const setup = createWorkflow({
+    callGAS(method, payload) {
+      requests.push(payload);
+      return omitNullFields(api[method](payload));
+    }
+  });
+  const draft = await selectFile(setup.gpx, gpxFile({ text: async () => fixture('gpx-1.1-multisegment.gpx') }));
+  const expected = plain(draft.segments);
+  assert.equal(await setup.root.save(), true);
+  assert.equal(setup.state.retryable, null);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(setup.savedTracks[0].segments, expected);
+  const replay = omitNullFields(api.saveTrackBundle(requests[0]));
+  assert.equal(replay.deduplicated, true);
+  const read = omitNullFields(api.getTracks());
+  assert.deepEqual(read.warnings, []);
+  assert.equal(read.tracks.length, 1);
+  for (const response of [replay.track, read.tracks[0]]) {
+    assert.deepEqual(plain(setup.modules.geometry.normalizeTrack(response).segments), expected);
+  }
+  assert.equal(sheets.tracks.getLastRow(), 2);
+  assert.equal(JSON.parse(sheets.track_segments.rows[1][4])[0][2], null);
+});
+
+test('GPX transport cannot disguise lost numeric elevations, invalid points or corrupt storage', () => {
+  const { api, sheets } = createTrackServer();
+  const setup = createWorkflow();
+  const payload = {
+    trackId: 'mixed', revisionId: 'v1', __editToken: 'token', name: 'Mixed', color: '#2196f3', sourceType: 'gpx',
+    segments: [{ index: 0, points: [0, null, -5, null].map((elevation, i) => ({
+      lat: 35, lng: 139 + i / 1000, elevation, time: ''
+    })) }]
+  };
+  const saved = plain(api.saveTrackBundle(payload));
+  assert.equal(saved.ok, true);
+  const { normalizeTrack } = setup.modules.geometry;
+  const wire = omitNullFields(saved.track);
+  assert.deepEqual(plain(normalizeTrack(wire).segments), payload.segments);
+  assert.equal(api.saveTrackBundle({ ...wire, __editToken: 'token' }).errorCode, 'INVALID_TRACK_PAYLOAD');
+  for (const damage of [
+    segment => { delete segment.nullElevationMask; },
+    segment => { segment.nullElevationMask = 101; },
+    segment => { segment.nullElevationMask = '1'; },
+    segment => { segment.nullElevationMask = '01x1'; },
+    segment => { delete segment.points[0].elevation; },
+    segment => { segment.points[0].elevation = null; },
+    segment => { segment.points[1].elevation = 10; },
+    segment => { segment.points[1].elevation = ''; },
+    segment => { segment.points[1].elevation = undefined; },
+    segment => { delete segment.points[1].time; },
+    segment => { segment.points[1].lat = 91; }
+  ]) {
+    const damaged = plain(wire);
+    damage(damaged.segments[0]);
+    assert.throws(() => normalizeTrack(damaged));
+  }
+  const compact = JSON.parse(sheets.track_segments.rows[1][4]);
+  compact[1].splice(2, 1);
+  sheets.track_segments.rows[1][4] = JSON.stringify(compact);
+  const read = plain(api.getTracks());
+  assert.equal(read.tracks.length, 0);
+  assert.equal(read.warnings[0].code, 'TRACK_SEGMENTS_CORRUPTED');
 });

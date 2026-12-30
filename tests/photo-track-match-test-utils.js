@@ -12,6 +12,7 @@ function loadCore() {
   assert.notEqual(start, -1, 'Expected TrackGeometryCore');
   assert.notEqual(end, -1, 'Expected track core boundary');
   const context = {
+    DtpI18n: require('./import-i18n-harness')('ja'),
     PIN_COLORS: [{ hex: '#2196f3' }],
     Date,
     Math
